@@ -1,0 +1,47 @@
+@import 'tailwindcss';
+@import './tokens.css';
+@import './base.css';
+@import './controls.css';
+@import './layout.css';
+@import './receipt.css';
+@import './landing.css';
+@import './club.css';
+@import './admin.css';
+
+@custom-variant dark (&:where([data-mode='dark'], [data-mode='dark'] *));
+
+/* Hover only where a fine pointer can hover: a phone goes from rest straight
+   to pressed and never keeps a stuck hover fill. */
+@custom-variant hover {
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      @slot;
+    }
+  }
+}
+
+@theme inline {
+  --color-canvas: var(--bg);
+  --color-deep: var(--bg-deep);
+  --color-elevated: var(--bg-elevated);
+  --color-ink: var(--fg);
+  --color-muted: var(--fg-muted);
+  --color-faint: var(--fg-faint);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-control: var(--input);
+  --color-selection: var(--selection);
+  --color-action: var(--action);
+  --color-action-strong: var(--action-strong);
+  --color-action-pressed: var(--action-pressed);
+  --color-on-action: var(--on-action);
+  --color-error: var(--error);
+  --color-success: var(--success);
+  --color-rating: var(--highlight);
+  --color-cobalt: var(--cobalt);
+  --color-cobalt-strong: var(--cobalt-strong);
+  --color-cobalt-pressed: var(--cobalt-pressed);
+  --color-on-cobalt: var(--on-cobalt);
+  --font-sans: var(--font-body);
+  --font-mono: var(--font-print);
+}

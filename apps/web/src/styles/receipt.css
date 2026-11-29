@@ -1,0 +1,181 @@
+/* The thermal ticket (components/Ticket): paper with a torn edge. The feed
+   slot clips the paper while it prints down out of it. Paper stays paper in
+   dark mode. */
+@layer components {
+  .ticket-wrap {
+    filter: drop-shadow(0 1px 0 rgb(15 18 22 / 0.1)) drop-shadow(0 14px 22px rgb(15 18 22 / 0.1));
+  }
+  [data-mode='dark'] .ticket-wrap {
+    filter: drop-shadow(0 14px 28px rgb(0 0 0 / 0.45));
+  }
+  .ticket-feed {
+    overflow: hidden;
+    padding-inline: 2%;
+    mask-image: linear-gradient(to bottom, transparent, #000 14px);
+  }
+  .ticket {
+    --edge: 5px;
+    margin: 0;
+    padding: calc(var(--lg) + 6px) 22px calc(var(--lg) + var(--edge));
+    background-color: var(--receipt-paper);
+    /* A faint thermal grain, drawn rather than photographed. */
+    background-image:
+      repeating-linear-gradient(0deg, rgb(17 17 16 / 0.018) 0 1px, transparent 1px 3px),
+      repeating-linear-gradient(90deg, rgb(17 17 16 / 0.012) 0 1px, transparent 1px 4px);
+    color: var(--receipt-ink);
+    font-family: var(--font-print);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.45;
+    text-transform: uppercase;
+    mask:
+      linear-gradient(#000 0 0) top / 100% calc(100% - var(--edge)) no-repeat,
+      conic-gradient(from -45deg at bottom, transparent, #000 1deg 89deg, transparent 90deg)
+        bottom / calc(var(--edge) * 2) var(--edge) repeat-x;
+  }
+  .ticket__brand {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin: 0;
+    font-family: var(--font-brand);
+    font-size: 1.9rem;
+    font-weight: 400;
+    letter-spacing: -0.01em;
+    line-height: 1.1;
+    text-transform: none;
+  }
+  .ticket__title {
+    margin: 6px 0 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-align: center;
+  }
+  .ticket__meta {
+    margin: 0;
+    color: var(--receipt-soft);
+    overflow-wrap: anywhere;
+  }
+  .ticket__rule {
+    margin: 10px 0;
+    border: 0;
+    border-top: 1px dashed var(--receipt-soft);
+  }
+  .ticket__head,
+  .ticket__lines li {
+    display: grid;
+    grid-template-columns: 3ch minmax(0, 1fr) auto;
+    gap: var(--sm);
+  }
+  .ticket__head {
+    margin: 0;
+    font-weight: 600;
+  }
+  .ticket__lines {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .ticket__qty,
+  .ticket__value {
+    font-variant-numeric: tabular-nums;
+  }
+  .ticket__value {
+    display: grid;
+    justify-items: end;
+    text-align: right;
+  }
+  .ticket__tag {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--receipt-soft);
+  }
+  .ticket__tag[data-strong='true'] {
+    color: var(--receipt-ink);
+  }
+  .ticket__item {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .ticket__name {
+    font-weight: 600;
+  }
+  .ticket__sub {
+    color: var(--receipt-soft);
+  }
+  .ticket__totals {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+  }
+  .ticket__totals div {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--md);
+  }
+  .ticket__totals dt {
+    flex: none;
+  }
+  .ticket__totals dd {
+    min-width: 0;
+    margin: 0;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+  .ticket__totals .ticket__grand {
+    font-size: 0.9375rem;
+  }
+  .ticket__note {
+    margin: 10px 0 0;
+    color: var(--receipt-soft);
+  }
+  .ticket__stamp {
+    display: block;
+    width: fit-content;
+    margin: 12px auto 0;
+    padding: 3px 10px;
+    border: 1.5px solid var(--receipt-ink);
+    border-radius: 4px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+  }
+  .ticket__thanks {
+    margin: 10px 0;
+    font-weight: 600;
+    text-align: center;
+  }
+  .ticket__barcode {
+    display: block;
+    width: 70%;
+    height: 40px;
+    margin: 0 auto 6px;
+    background: repeating-linear-gradient(
+      90deg,
+      var(--receipt-ink) 0 2px,
+      transparent 2px 4px,
+      var(--receipt-ink) 4px 5px,
+      transparent 5px 8px,
+      var(--receipt-ink) 8px 11px,
+      transparent 11px 12px,
+      var(--receipt-ink) 12px 13px,
+      transparent 13px 16px
+    );
+  }
+  .ticket__foot {
+    margin: 0;
+    font-size: 0.75rem;
+    text-align: center;
+  }
+  @media (max-width: 480px) {
+    .ticket {
+      padding-inline: 16px;
+    }
+  }
+}

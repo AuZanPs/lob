@@ -1,0 +1,31 @@
+{
+  "name": "@lob/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "build": "wrangler deploy --dry-run --outdir=dist",
+    "deploy": "pnpm -F @lob/web build && wrangler deploy --env production",
+    "typecheck": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate:local": "wrangler d1 migrations apply lob-local --local",
+    "db:migrate:remote": "wrangler d1 migrations apply lob --remote --env production",
+    "db:seed:local": "wrangler d1 execute lob-local --local --file=./scripts/seed.sql",
+    "cf-types": "wrangler types --include-runtime=false",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "@lob/shared": "workspace:*",
+    "better-auth": "^1.7.29",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.23",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "drizzle-kit": "^0.31.11",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.169.1"
+  }
+}

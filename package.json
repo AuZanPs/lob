@@ -1,0 +1,27 @@
+{
+  "name": "lob",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @lob/web --filter @lob/api dev",
+    "dev:web": "pnpm -F @lob/web dev",
+    "dev:api": "pnpm -F @lob/api dev",
+    "db:generate": "pnpm -F @lob/api db:generate",
+    "db:migrate:local": "pnpm -F @lob/api db:migrate:local",
+    "db:seed:local": "pnpm -F @lob/api db:seed:local",
+    "build": "pnpm -F @lob/web build && pnpm -F @lob/api build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r --if-present run test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "prettier": "^3.10.1",
+    "typescript": "^5.9.3"
+  }
+}

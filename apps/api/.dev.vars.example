@@ -1,0 +1,7 @@
+# Copy to .dev.vars for `wrangler dev`. Never commit .dev.vars.
+BETTER_AUTH_SECRET=replace-with-32-or-more-random-characters
+PAYMENT_KEY_SECRET=replace-with-another-32-or-more-random-characters
+# Optional: Lob's own Midtrans sandbox account, for club subscriptions.
+# Only used when PAYMENTS_MODE=live.
+# MIDTRANS_SERVER_KEY=SB-Mid-server-xxxxxxxx
+# MIDTRANS_PRODUCTION=false

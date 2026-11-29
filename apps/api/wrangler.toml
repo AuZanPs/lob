@@ -1,0 +1,52 @@
+name = "lob-local"
+main = "src/index.ts"
+compatibility_date = "2026-09-03"
+
+# Local development by default: `wrangler dev` uses local D1 state and the
+# test payment page. Deploy with `--env production`.
+
+[assets]
+directory = "../web/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+# API routes reach the Worker first; everything else is a static file.
+run_worker_first = ["/api/*"]
+
+[dev]
+port = 8787
+
+[observability]
+enabled = true
+
+# Every 5 minutes: release unpaid holds and seat claims.
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+APP_URL = "http://localhost:5173"
+PAYMENTS_MODE = "test"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "lob-local"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "drizzle"
+
+# ─── Production ────────────────────────────────────────────────────────────
+# Fill in database_id after `wrangler d1 create lob`, set APP_URL to your
+# domain, and set the secrets listed in README.md with `wrangler secret put`.
+[env.production]
+name = "lob"
+
+[env.production.vars]
+APP_URL = "https://lob.example"
+PAYMENTS_MODE = "live"
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "lob"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "drizzle"
+
+[env.production.triggers]
+crons = ["*/5 * * * *"]
