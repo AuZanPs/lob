@@ -23,14 +23,15 @@ import {
   type Sport,
 } from '@lob/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { Button, chip } from '../../components/Button';
 import { DateStrip } from '../../components/DateStrip';
-import { Switch } from '../../components/Field';
+import { Dialog } from '../../components/Dialog';
+import { FormError, Switch } from '../../components/Field';
 import { XIcon } from '../../components/icons';
 import { LevelRange } from '../../components/LevelRange';
-import { Skeleton, ErrorState, EmptyState } from '../../components/States';
+import { EmptyState, ErrorState, Skeleton } from '../../components/States';
 import { useToast } from '../../components/Toast';
 import { api, errorMessage, isApiError } from '../../lib/api';
 import { signInHref, useSession } from '../../lib/auth';
@@ -40,6 +41,7 @@ import { qk } from '../../lib/query';
 
 type Duration = (typeof DURATIONS_MIN)[number];
 type SlotMap = Map<string, Map<number, AvailabilitySlot>>;
+type Selection = { court: CourtDto; start: number; duration: Duration };
 
 function slotMap(data: Availability | undefined): SlotMap {
   const map: SlotMap = new Map();
@@ -114,7 +116,7 @@ export function BookTab({ club }: { club: PublicClub }) {
   const duration: Duration | null = fits.includes(durParam as Duration)
     ? (durParam as Duration)
     : (fits[0] ?? null);
-  const selection =
+  const selection: Selection | null =
     selectedCourt && selectedStart !== null && duration !== null && availability.data
       ? { court: selectedCourt, start: selectedStart, duration }
       : null;
@@ -129,7 +131,7 @@ export function BookTab({ club }: { club: PublicClub }) {
         }
         return n;
       },
-      { replace: true },
+      { replace: true, preventScrollReset: true },
     );
   };
   const clearSelection = () => update({ court: null, start: null, dur: null });
@@ -143,7 +145,7 @@ export function BookTab({ club }: { club: PublicClub }) {
   const disabled = !club.acceptingBookings;
 
   return (
-    <div className={selection ? 'book book--selected' : 'book'}>
+    <div className={selection && !wide ? 'book book--bar' : 'book'}>
       <div className="book__main">
         <DateStrip
           dates={dates}
@@ -167,17 +169,21 @@ export function BookTab({ club }: { club: PublicClub }) {
           </div>
         ) : null}
 
-        <div className="mt-5">
+        <div className="mt-6">
           {availability.isPending ? (
-            <div className="grid gap-2" role="status" aria-label="Loading times">
-              {Array.from({ length: 6 }, (_, i) => (
-                <Skeleton key={i} className="h-11 w-full" />
-              ))}
-            </div>
+            wide ? (
+              <GridSkeleton courts={Math.max(1, courts.length)} />
+            ) : (
+              <PhoneSkeleton />
+            )
           ) : availability.isError ? (
-            <ErrorState error={availability.error} onRetry={() => void availability.refetch()} />
+            <ErrorState
+              error={availability.error}
+              onRetry={() => void availability.refetch()}
+              retrying={availability.isFetching}
+            />
           ) : courts.length === 0 ? (
-            <EmptyState>This club has no courts open for booking yet.</EmptyState>
+            <EmptyState boxed>This club has no courts open for booking yet.</EmptyState>
           ) : wide ? (
             <CourtGrid
               courts={courts}
@@ -199,34 +205,72 @@ export function BookTab({ club }: { club: PublicClub }) {
               onPick={pick}
             />
           ) : null}
-          <GridLegend />
+          {courts.length ? <GridLegend /> : null}
         </div>
       </div>
 
       {selection ? (
-        <BookingSummary
+        <BookingPanel
           key={`${selection.court.id}-${date}-${selection.start}`}
           club={club}
           date={date}
-          court={selection.court}
-          start={selection.start}
-          duration={selection.duration}
+          selection={selection}
           fits={fits}
           slots={slots.get(selection.court.id)}
           disabled={disabled}
+          wide={wide}
           onDuration={(d) => update({ dur: String(d) })}
           onClose={clearSelection}
           onTaken={clearSelection}
         />
       ) : wide ? (
-        <aside className="book__aside book__aside--empty">
+        <aside className="book__aside book__aside--empty" aria-label="Your game">
           <p className="section-title">Pick a time</p>
           <p className="muted text-sm">
-            Choose a free start time on any court. Games run 60, 90 or 120 minutes, and the price
-            updates as you choose.
+            Choose a free start time on any court. Games run 60, 90 or 120 minutes, and the price updates as
+            you choose.
           </p>
+          <p className="kbd-note">Arrow keys move around the grid. Enter picks a time.</p>
         </aside>
       ) : null}
+    </div>
+  );
+}
+
+function GridSkeleton({ courts }: { courts: number }) {
+  return (
+    <div className="court-grid court-grid--loading" role="status" aria-label="Loading times">
+      <div className="grid gap-1 p-2" style={{ gridTemplateColumns: `56px repeat(${courts}, minmax(0, 1fr))` }}>
+        <span />
+        {Array.from({ length: courts }, (_, i) => (
+          <Skeleton key={`h${i}`} className="mx-auto my-2 h-8 w-24" />
+        ))}
+        {Array.from({ length: 10 }, (_, r) => (
+          <Fragment key={r}>
+            <Skeleton className="h-4 w-10 self-start" />
+            {Array.from({ length: courts }, (_, c) => (
+              <Skeleton key={c} className="h-10 w-full" />
+            ))}
+          </Fragment>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PhoneSkeleton() {
+  return (
+    <div className="grid gap-4" role="status" aria-label="Loading times">
+      <div className="flex gap-2">
+        <Skeleton className="h-11 w-24" />
+        <Skeleton className="h-11 w-24" />
+        <Skeleton className="h-11 w-24" />
+      </div>
+      <div className="time-list">
+        {Array.from({ length: 12 }, (_, i) => (
+          <Skeleton key={i} className="h-14 w-full" />
+        ))}
+      </div>
     </div>
   );
 }
@@ -236,15 +280,11 @@ function slotText(slot: AvailabilitySlot | undefined, fits: Duration[]): string 
   if (slot.state === 'taken') return 'booked';
   if (slot.state === 'past') return 'past';
   if (slot.state === 'closed') return 'closed';
-  if (fits.length === 0) return 'free for 30 minutes only';
+  if (fits.length === 0) return 'free for 30 minutes only, too short to book';
   return `free, ${formatIdr(slot.pricePerHour)} per hour${slot.label ? `, ${slot.label}` : ''}`;
 }
 
-function inSelection(
-  selection: { court: CourtDto; start: number; duration: number } | null,
-  courtId: string,
-  m: number,
-) {
+function inSelection(selection: Selection | null, courtId: string, m: number) {
   return (
     !!selection &&
     selection.court.id === courtId &&
@@ -253,6 +293,11 @@ function inSelection(
   );
 }
 
+/**
+ * Courts across, half hours down. One cell is in the tab order at a time;
+ * arrow keys move between cells, Home and End jump along a row, Page Up and
+ * Page Down move by two hours, and Enter or Space picks a time.
+ */
 function CourtGrid({
   courts,
   rows,
@@ -264,12 +309,66 @@ function CourtGrid({
   courts: CourtDto[];
   rows: number[];
   slots: SlotMap;
-  selection: { court: CourtDto; start: number; duration: number } | null;
+  selection: Selection | null;
   disabled: boolean;
   onPick: (court: CourtDto, start: number) => void;
 }) {
+  const wrap = useRef<HTMLDivElement>(null);
+  const firstFree = useMemo(() => {
+    for (let r = 0; r < rows.length; r++) {
+      for (let c = 0; c < courts.length; c++) {
+        const court = courts[c];
+        const m = rows[r];
+        if (court && m !== undefined && fitsAt(slots.get(court.id), m).length) return { r, c };
+      }
+    }
+    return { r: 0, c: 0 };
+  }, [rows, courts, slots]);
+  const selectedPos = selection
+    ? { r: rows.indexOf(selection.start), c: courts.findIndex((c) => c.id === selection.court.id) }
+    : null;
+  const [focus, setFocus] = useState<{ r: number; c: number } | null>(null);
+  const active =
+    focus && focus.r < rows.length && focus.c < courts.length
+      ? focus
+      : selectedPos && selectedPos.r >= 0 && selectedPos.c >= 0
+        ? selectedPos
+        : firstFree;
+
+  const move = (r: number, c: number) => {
+    const nr = Math.max(0, Math.min(rows.length - 1, r));
+    const nc = Math.max(0, Math.min(courts.length - 1, c));
+    setFocus({ r: nr, c: nc });
+    wrap.current?.querySelector<HTMLElement>(`[data-cell="${nr}:${nc}"]`)?.focus();
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const { r, c } = active;
+    const keys: Record<string, () => void> = {
+      ArrowUp: () => move(r - 1, c),
+      ArrowDown: () => move(r + 1, c),
+      ArrowLeft: () => move(r, c - 1),
+      ArrowRight: () => move(r, c + 1),
+      Home: () => move(e.ctrlKey ? 0 : r, 0),
+      End: () => move(e.ctrlKey ? rows.length - 1 : r, courts.length - 1),
+      PageUp: () => move(r - 4, c),
+      PageDown: () => move(r + 4, c),
+    };
+    const fn = keys[e.key];
+    if (fn) {
+      e.preventDefault();
+      fn();
+    }
+  };
+
   return (
-    <div className="court-grid" role="group" aria-label="Court times">
+    <div
+      className="court-grid"
+      ref={wrap}
+      role="group"
+      aria-label="Court times. Use the arrow keys to move between times."
+      onKeyDown={onKeyDown}
+    >
       <div
         className="court-grid__inner"
         style={{ gridTemplateColumns: `64px repeat(${courts.length}, minmax(112px, 1fr))` }}
@@ -283,12 +382,12 @@ function CourtGrid({
             </small>
           </div>
         ))}
-        {rows.map((m) => (
+        {rows.map((m, r) => (
           <Fragment key={m}>
             <div className="court-grid__time" aria-hidden="true">
               {m % 60 === 0 ? minutesLabel(m) : null}
             </div>
-            {courts.map((c) => {
+            {courts.map((c, ci) => {
               const courtSlots = slots.get(c.id);
               const slot = courtSlots?.get(m);
               const fits = fitsAt(courtSlots, m);
@@ -296,18 +395,29 @@ function CourtGrid({
               const isStart = selected && selection?.start === m;
               const state = slot?.state ?? 'closed';
               const canPick = !disabled && state === 'free' && fits.length > 0;
+              const isActive = active.r === r && active.c === ci;
               return (
                 <div key={c.id} className="court-grid__cell">
                   <button
                     type="button"
                     className="slot"
+                    data-cell={`${r}:${ci}`}
                     data-state={state}
                     data-short={state === 'free' && fits.length === 0 ? 'true' : undefined}
-                    data-hour={m % 60 === 0 ? 'true' : undefined}
+                    data-start={isStart ? 'true' : undefined}
+                    data-end={
+                      selected && selection && m + SLOT_STEP_MIN === selection.start + selection.duration
+                        ? 'true'
+                        : undefined
+                    }
+                    tabIndex={isActive ? 0 : -1}
                     aria-pressed={selected}
-                    aria-label={`${c.name}, ${minutesLabel(m)}, ${slotText(slot, fits)}`}
-                    disabled={!canPick && !selected}
-                    onClick={() => onPick(c, m)}
+                    aria-disabled={!canPick && !selected ? true : undefined}
+                    aria-label={`${c.name}, ${minutesLabel(m)}, ${selected ? 'in your game' : slotText(slot, fits)}`}
+                    onFocus={() => setFocus({ r, c: ci })}
+                    onClick={() => {
+                      if (canPick || selected) onPick(c, m);
+                    }}
                   >
                     {isStart && selection ? (
                       <span className="slot__main">{timeRange(selection.start, selection.duration)}</span>
@@ -346,7 +456,7 @@ function PhoneTimes({
   court: CourtDto;
   rows: number[];
   slots: SlotMap;
-  selection: { court: CourtDto; start: number; duration: number } | null;
+  selection: Selection | null;
   disabled: boolean;
   onCourt: (court: CourtDto) => void;
   onPick: (court: CourtDto, start: number) => void;
@@ -374,7 +484,7 @@ function PhoneTimes({
         {court.name} · {SPORT_LABEL[court.sport]} · {court.indoor ? 'Indoor' : 'Outdoor'}
       </p>
       {visible.length === 0 ? (
-        <EmptyState>No more start times on this court today. Try another date.</EmptyState>
+        <EmptyState boxed>No more start times on this court today. Try another date.</EmptyState>
       ) : (
         <div className="time-list" role="group" aria-label={`Start times on ${court.name}`}>
           {visible.map((m) => {
@@ -390,19 +500,21 @@ function PhoneTimes({
                 className="time-chip"
                 data-state={canPick || selected ? 'free' : 'taken'}
                 aria-pressed={selected}
-                aria-label={`${minutesLabel(m)}, ${slotText(slot, fits)}`}
+                aria-label={`${minutesLabel(m)}, ${selected ? 'in your game' : slotText(slot, fits)}`}
                 disabled={!canPick && !selected}
                 onClick={() => onPick(court, m)}
               >
                 <span className="time-chip__time">{minutesLabel(m)}</span>
                 <span className="time-chip__sub">
-                  {state === 'taken'
-                    ? 'Booked'
-                    : state === 'free' && fits.length
-                      ? `${formatIdrShort(slot?.pricePerHour ?? 0)}${slot?.label ? ` · ${slot.label}` : ''}`
-                      : state === 'free'
-                        ? '30 min only'
-                        : 'Closed'}
+                  {selected
+                    ? 'Your game'
+                    : state === 'taken'
+                      ? 'Booked'
+                      : state === 'free' && fits.length
+                        ? `${formatIdrShort(slot?.pricePerHour ?? 0)}${slot?.label ? ` · ${slot.label}` : ''}`
+                        : state === 'free'
+                          ? '30 min only'
+                          : 'Closed'}
                 </span>
               </button>
             );
@@ -438,31 +550,34 @@ const SPLITS = [
   { n: 4, label: '4 players' },
 ] as const;
 
-function BookingSummary({
+/**
+ * The chosen game, its options and the price. On a wide screen it sits
+ * beside the grid; on a phone it is a sticky bar that opens a bottom sheet.
+ */
+function BookingPanel({
   club,
   date,
-  court,
-  start,
-  duration,
+  selection,
   fits,
   slots,
   disabled,
+  wide,
   onDuration,
   onClose,
   onTaken,
 }: {
   club: PublicClub;
   date: string;
-  court: CourtDto;
-  start: number;
-  duration: Duration;
+  selection: Selection;
   fits: Duration[];
   slots: Map<number, AvailabilitySlot> | undefined;
   disabled: boolean;
+  wide: boolean;
   onDuration: (d: Duration) => void;
   onClose: () => void;
   onTaken: () => void;
 }) {
+  const { court, start, duration } = selection;
   const navigate = useNavigate();
   const location = useLocation();
   const qc = useQueryClient();
@@ -474,13 +589,15 @@ function BookingSummary({
   const [split, setSplit] = useState<number>(seats >= 4 ? 4 : 2);
   const [openMatch, setOpenMatch] = useState(false);
   const myLevel = me.data?.level ?? null;
-  const [levels, setLevels] = useState<[number, number]>(() =>
-    myLevel != null
+  const [levels, setLevels] = useState<[number, number] | null>(null);
+  const range: [number, number] =
+    levels ??
+    (myLevel != null
       ? [Math.max(LEVEL_MIN, myLevel - 5), Math.min(LEVEL_MAX, myLevel + 5)]
-      : [25, 40],
-  );
+      : [25, 40]);
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [sheet, setSheet] = useState(false);
 
   const base = priceOf(slots, start, duration);
   const discountPct = club.myMembership?.discountPct ?? 0;
@@ -507,6 +624,7 @@ function BookingSummary({
       if (isApiError(err, 'slot_taken')) {
         toast.show('Someone just booked that time. Pick another one.', 'error');
         void qc.invalidateQueries({ queryKey: qk.availability(club.slug, date) });
+        setSheet(false);
         onTaken();
         return;
       }
@@ -528,7 +646,7 @@ function BookingSummary({
       split,
       openMatch:
         openMatch && split > 1
-          ? { levelMin: levels[0], levelMax: levels[1], note: note.trim() || undefined }
+          ? { levelMin: range[0], levelMax: range[1], note: note.trim() || undefined }
           : undefined,
     });
     if (!parsed.success) {
@@ -538,144 +656,177 @@ function BookingSummary({
     book.mutate(parsed.data);
   }
 
-  return (
-    <aside className="book__aside summary" aria-labelledby="summary-title">
-      <div className="summary__head">
-        <div>
-          <h2 id="summary-title" className="section-title">
-            Your game
-          </h2>
-          <p className="muted text-sm">
-            {court.name} · {SPORT_LABEL[court.sport]} · {dateLabel(date)}
-          </p>
+  const body = (
+    <div className="summary__body">
+      <p className="summary__time tabular">{timeRange(start, duration)}</p>
+
+      <div className="field">
+        <span className="field__label" id="dur-label">
+          Length
+        </span>
+        <div className="segmented segmented--block" role="group" aria-labelledby="dur-label">
+          {DURATIONS_MIN.map((d) => (
+            <button
+              key={d}
+              type="button"
+              className="segmented__item"
+              aria-pressed={duration === d}
+              disabled={!fits.includes(d)}
+              onClick={() => onDuration(d)}
+            >
+              {d} min
+            </button>
+          ))}
         </div>
-        <Button variant="ghost" size="icon-sm" shape="pill" onClick={onClose} aria-label="Clear selection">
-          <XIcon />
-        </Button>
-      </div>
-
-      <div className="summary__body">
-        <p className="summary__time tabular">{timeRange(start, duration)}</p>
-
-        <div className="field">
-          <span className="field__label" id="dur-label">
-            Length
-          </span>
-          <div className="segmented w-full" role="group" aria-labelledby="dur-label">
-            {DURATIONS_MIN.map((d) => (
-              <button
-                key={d}
-                type="button"
-                className="segmented__item"
-                aria-pressed={duration === d}
-                disabled={!fits.includes(d)}
-                onClick={() => onDuration(d)}
-              >
-                {d} min
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="field">
-          <span className="field__label" id="split-label">
-            Who pays
-          </span>
-          <div className="segmented w-full" role="group" aria-labelledby="split-label">
-            {SPLITS.filter((s) => s.n <= seats).map((s) => (
-              <button
-                key={s.n}
-                type="button"
-                className="segmented__item"
-                aria-pressed={split === s.n}
-                onClick={() => setSplit(s.n)}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-          <p className="field__hint">
-            {split === 1
-              ? 'You pay the whole court now.'
-              : `You pay your seat now. Invite the others by link; each pays their own share by QRIS or e-wallet.`}
-          </p>
-        </div>
-
-        {split > 1 ? (
-          <div className="summary__match">
-            <Switch
-              checked={openMatch}
-              onChange={setOpenMatch}
-              label="Open empty seats as an open match"
-              detail="Players at your level can find this game on the club page and take a seat."
-            />
-            {openMatch ? (
-              <div className="grid gap-4 pb-2">
-                <LevelRange min={levels[0]} max={levels[1]} onChange={(a, b) => setLevels([a, b])} />
-                <div className="field">
-                  <label className="field__label" htmlFor="match-note">
-                    Note for players <span className="muted font-normal">(optional)</span>
-                  </label>
-                  <input
-                    id="match-note"
-                    className="input"
-                    maxLength={120}
-                    placeholder="Friendly game, bring a ball"
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                  />
-                </div>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        <dl className="summary__price">
-          <div>
-            <dt>Court, {duration} min{peakLabels.size ? ` (${[...peakLabels].join(', ')})` : ''}</dt>
-            <dd>{formatIdr(base)}</dd>
-          </div>
-          {discountPct > 0 ? (
-            <div>
-              <dt>Member rate, {discountPct}% off</dt>
-              <dd>−{formatIdr(base - total)}</dd>
-            </div>
-          ) : null}
-          {split > 1 ? (
-            <div>
-              <dt>Each other player pays</dt>
-              <dd>{formatIdr(others)}</dd>
-            </div>
-          ) : null}
-          <div className="summary__due">
-            <dt>{split > 1 ? 'Your share now' : 'You pay now'}</dt>
-            <dd>{formatIdr(mine)}</dd>
-          </div>
-        </dl>
-
-        {error ? (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
+        {fits.length < DURATIONS_MIN.length ? (
+          <p className="field__hint">Longer games run into a booked or closed time here.</p>
         ) : null}
       </div>
 
-      <div className="summary__foot">
-        <Button
-          variant="primary"
-          size="lg"
-          block
-          onClick={onContinue}
-          pending={book.isPending}
-          disabled={disabled}
-        >
-          {signedIn ? 'Continue to payment' : 'Sign in to book'}
-        </Button>
-        <p className="summary__fine">
-          The court is held for you while you pay. You can cancel up to {club.cancelHours} hours before
-          the game.
+      <div className="field">
+        <span className="field__label" id="split-label">
+          Who pays
+        </span>
+        <div className="segmented segmented--block" role="group" aria-labelledby="split-label">
+          {SPLITS.filter((s) => s.n <= seats).map((s) => (
+            <button
+              key={s.n}
+              type="button"
+              className="segmented__item"
+              aria-pressed={split === s.n}
+              onClick={() => setSplit(s.n)}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+        <p className="field__hint">
+          {split === 1
+            ? 'You pay the whole court now.'
+            : 'You pay your seat now. Invite the others by link; each pays their own share by QRIS or e-wallet.'}
         </p>
       </div>
-    </aside>
+
+      {split > 1 ? (
+        <div className="summary__match">
+          <Switch
+            checked={openMatch}
+            onChange={setOpenMatch}
+            label="Open the empty seats as an open match"
+            detail="Players at your level can find this game on the club page and take a seat."
+          />
+          {openMatch ? (
+            <div className="grid gap-4 pb-4">
+              <LevelRange min={range[0]} max={range[1]} onChange={(a, b) => setLevels([a, b])} />
+              <div className="field">
+                <label className="field__label" htmlFor="match-note">
+                  Note for players <small>(optional)</small>
+                </label>
+                <input
+                  id="match-note"
+                  className="input"
+                  maxLength={120}
+                  placeholder="Friendly game, bring a ball"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                />
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      <dl className="summary__price">
+        <div>
+          <dt>
+            Court, {duration} min{peakLabels.size ? ` (${[...peakLabels].join(', ')})` : ''}
+          </dt>
+          <dd>{formatIdr(base)}</dd>
+        </div>
+        {discountPct > 0 ? (
+          <div>
+            <dt>Member rate, {discountPct}% off</dt>
+            <dd>−{formatIdr(base - total)}</dd>
+          </div>
+        ) : null}
+        {split > 1 ? (
+          <div>
+            <dt>Each other player pays</dt>
+            <dd>{formatIdr(others)}</dd>
+          </div>
+        ) : null}
+        <div className="summary__due">
+          <dt>{split > 1 ? 'Your share now' : 'You pay now'}</dt>
+          <dd>{formatIdr(mine)}</dd>
+        </div>
+      </dl>
+
+      {error ? <FormError>{error}</FormError> : null}
+    </div>
+  );
+
+  const foot = (
+    <div className="summary__foot">
+      <Button variant="primary" size="lg" block onClick={onContinue} pending={book.isPending} disabled={disabled}>
+        {disabled ? 'Online booking is off' : signedIn ? `Pay ${formatIdr(mine)}` : 'Sign in to book'}
+      </Button>
+      <p className="summary__fine">
+        The court is held for {club.holdMinutes} minutes while you pay. You can cancel up to{' '}
+        {club.cancelHours} {club.cancelHours === 1 ? 'hour' : 'hours'} before the game.
+      </p>
+    </div>
+  );
+
+  const heading = `${court.name} · ${SPORT_LABEL[court.sport]} · ${dateLabel(date)}`;
+
+  if (wide) {
+    return (
+      <aside className="book__aside summary" aria-labelledby="summary-title">
+        <div className="summary__head">
+          <div className="grid gap-1">
+            <h2 id="summary-title" className="section-title">
+              Your game
+            </h2>
+            <p className="muted text-sm">{heading}</p>
+          </div>
+          <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Clear selection">
+            <XIcon />
+          </Button>
+        </div>
+        {body}
+        {foot}
+      </aside>
+    );
+  }
+
+  return (
+    <>
+      <div className="book-bar" role="region" aria-label="Your game">
+        <div className="book-bar__inner">
+          <button type="button" className="book-bar__clear" onClick={onClose} aria-label="Clear selection">
+            <XIcon size={18} />
+          </button>
+          <div className="book-bar__text">
+            <span className="book-bar__time tabular">{timeRange(start, duration)}</span>
+            <span className="book-bar__meta">
+              {court.name} · {split > 1 ? `your share ${formatIdr(mine)}` : formatIdr(mine)}
+            </span>
+          </div>
+          <Button variant="primary" onClick={() => setSheet(true)}>
+            Continue
+          </Button>
+        </div>
+      </div>
+      <Dialog
+        open={sheet}
+        onClose={() => setSheet(false)}
+        title="Your game"
+        description={heading}
+        footer={foot}
+        className="dialog--book"
+      >
+        {body}
+      </Dialog>
+    </>
   );
 }

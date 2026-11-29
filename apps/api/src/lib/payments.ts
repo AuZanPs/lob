@@ -7,7 +7,7 @@
  * Test mode replaces the Snap page with `/pay/test/:orderId` in the web app.
  * Approving there runs `settleOrder`, the same code a real notification runs.
  */
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, or } from 'drizzle-orm';
 import type { PaymentStart } from '@lob/shared';
 import type { Db } from '../db';
 import { isUniqueViolation, schema } from '../db';
@@ -45,7 +45,12 @@ export function clubPaymentsMode(env: Bindings, club: ClubRow): PaymentsMode {
 
 /** Lob's own account, for subscriptions. */
 export function platformAccount(env: Bindings): Account {
-  if (!liveMode(env) || !env.MIDTRANS_SERVER_KEY) return { mode: 'test' };
+  if (!liveMode(env)) return { mode: 'test' };
+  // Without a key, live mode must not fall back to the test page: a club
+  // could approve its own plan payment there.
+  if (!env.MIDTRANS_SERVER_KEY) {
+    return fail(503, 'Plan payments are not available right now. Message Lob to renew.', 'payments_not_configured');
+  }
   return {
     mode: env.MIDTRANS_PRODUCTION === 'true' ? 'production' : 'sandbox',
     serverKey: env.MIDTRANS_SERVER_KEY,
@@ -72,7 +77,11 @@ export async function startPayment(
     expiryMinutes: number;
   },
 ): Promise<PaymentStart> {
-  if (input.amountIdr <= 0) fail(422, 'Nothing to pay.', 'zero_amount');
+  if (!Number.isSafeInteger(input.amountIdr) || input.amountIdr <= 0) fail(422, 'Nothing to pay.', 'zero_amount');
+  if (input.account.mode === 'test' && liveMode(env)) {
+    // Belt and braces: every account helper already refuses this in live mode.
+    return fail(503, 'Online payments are not available right now.', 'payments_not_configured');
+  }
   const orderId = `${PREFIX[input.kind]}_${input.refId}_${newId(6)}`;
   let redirectUrl: string;
   const appUrl = env.APP_URL.replace(/\/$/, '');
@@ -123,93 +132,137 @@ export async function startPayment(
 }
 
 /**
- * Applies a payment outcome exactly once. Only a pending order moves, so a
- * repeated notification is harmless.
+ * Applies a payment outcome exactly once. The conditional update from
+ * `pending` is the gate: only the call that moves the order runs any side
+ * effect, so a repeated or concurrent notification for the same order is a
+ * no-op.
  */
 export async function settleOrder(db: Db, orderId: string, outcome: 'paid' | 'failed', method: string, now = Date.now()) {
-  const order = await db.query.paymentOrders.findFirst({ where: eq(schema.paymentOrders.id, orderId) });
-  if (!order || order.status !== 'pending') return order ?? null;
-  const moved = await db
+  const [order] = await db
     .update(schema.paymentOrders)
     .set({ status: outcome, paidAt: outcome === 'paid' ? now : null })
     .where(and(eq(schema.paymentOrders.id, orderId), eq(schema.paymentOrders.status, 'pending')))
     .returning();
-  if (!moved.length || outcome === 'failed') {
-    if (outcome === 'failed' && order.kind === 'billing') {
-      await db.update(schema.billingOrders).set({ status: 'failed' }).where(eq(schema.billingOrders.id, order.refId));
+  if (!order) {
+    return (await db.query.paymentOrders.findFirst({ where: eq(schema.paymentOrders.id, orderId) })) ?? null;
+  }
+  if (outcome === 'failed') {
+    if (order.kind === 'billing') {
+      await db
+        .update(schema.billingOrders)
+        .set({ status: 'failed' })
+        .where(and(eq(schema.billingOrders.id, order.refId), eq(schema.billingOrders.status, 'pending')));
     }
-    return moved[0] ?? order;
+    return order;
   }
   if (order.kind === 'share') await settleShare(db, order, method, now);
   if (order.kind === 'membership') await settleMembership(db, order.refId, now);
   if (order.kind === 'billing') await settleBilling(db, order.refId, now);
-  return moved[0];
+  return order;
 }
 
-async function settleShare(db: Db, order: typeof schema.paymentOrders.$inferSelect, method: string, now: number) {
-  const share = await db.query.shares.findFirst({ where: eq(schema.shares.id, order.refId) });
-  if (!share) return;
-  const booking = await db.query.bookings.findFirst({ where: eq(schema.bookings.id, share.bookingId) });
-  if (!booking) return;
-  const seatIsTheirs = share.userId === order.userId || (share.userId === null && share.status === 'pending');
-  const lateHost = booking.status === 'expired' && share.status === 'void' && share.userId === order.userId;
-  if (!seatIsTheirs || (share.status !== 'pending' && !lateHost)) {
-    // The seat lapsed and someone else has it, or it was voided. The money
-    // still reached the club, so flag it for a refund instead of losing it.
-    await markRefundDue(db, order.id);
-    return;
-  }
-  if (booking.status === 'expired') {
-    // The hold ran out while the player was paying. Take the court back if
-    // it is still free; otherwise the club owes a refund.
-    try {
-      await db.batch([
-        db.insert(schema.bookingSlots).values(
-          slotStarts(booking.startsAt, booking.endsAt).map((slotStart) => ({
-            bookingId: booking.id,
-            courtId: booking.courtId,
-            slotStart,
-          })),
-        ),
-        db.update(schema.bookings).set({ status: 'confirmed', holdExpiresAt: null }).where(eq(schema.bookings.id, booking.id)),
-        db
-          .update(schema.shares)
-          .set({ status: 'pending' })
-          .where(and(eq(schema.shares.bookingId, booking.id), eq(schema.shares.status, 'void'))),
-        db.update(schema.matches).set({ status: 'open' }).where(eq(schema.matches.bookingId, booking.id)),
-      ]);
-    } catch (err) {
-      if (isUniqueViolation(err)) {
-        await markRefundDue(db, order.id);
-        return;
-      }
-      throw err;
-    }
-  } else if (booking.status === 'cancelled') {
-    await markRefundDue(db, order.id);
-    return;
-  }
-  await db
-    .update(schema.shares)
-    .set({ status: 'paid', paidAt: now, method, userId: order.userId ?? share.userId, claimedAt: null })
-    .where(eq(schema.shares.id, share.id));
-  if (booking.status === 'held' || booking.status === 'expired') {
-    await db
-      .update(schema.bookings)
-      .set({ status: 'confirmed', holdExpiresAt: null })
-      .where(eq(schema.bookings.id, booking.id));
-  }
-}
+type OrderRow = typeof schema.paymentOrders.$inferSelect;
+type RefundReason = NonNullable<OrderRow['refundReason']>;
 
-async function markRefundDue(db: Db, orderId: string) {
-  await db
+/** Flags a payment the club has to send back. The first reason recorded wins. */
+export const refundDueWrite = (db: Db, orderId: string, reason: RefundReason) =>
+  db
     .update(schema.paymentOrders)
-    .set({ description: sqlAppend('(refund due: seat no longer available)') })
-    .where(eq(schema.paymentOrders.id, orderId));
+    .set({ refundStatus: 'due', refundReason: reason })
+    .where(and(eq(schema.paymentOrders.id, orderId), isNull(schema.paymentOrders.refundStatus)));
+
+async function settleShare(db: Db, order: OrderRow, method: string, now: number) {
+  const share = await db.query.shares.findFirst({ where: eq(schema.shares.id, order.refId) });
+  const booking = share && (await db.query.bookings.findFirst({ where: eq(schema.bookings.id, share.bookingId) }));
+  // The money reached the club either way, so anything that cannot become a
+  // paid seat is flagged for a refund rather than lost.
+  if (!share || !booking || !order.userId) return void (await refundDueWrite(db, order.id, 'seat_lost'));
+  if (booking.status === 'cancelled') return refundCancelled(db, order, share.id);
+
+  const theirs = share.userId === order.userId || share.userId === null;
+  if (!theirs) return void (await refundDueWrite(db, order.id, 'seat_lost'));
+  if (booking.status === 'expired' && !(await revive(db, booking))) {
+    return void (await refundDueWrite(db, order.id, 'seat_lost'));
+  }
+
+  const name = share.name ?? (await db.query.users.findFirst({ where: eq(schema.users.id, order.userId) }))?.name ?? null;
+  // Conditional, like claimSeat: two payments for one seat cannot both land.
+  const paid = await db
+    .update(schema.shares)
+    .set({ status: 'paid', paidAt: now, method, userId: order.userId, name, claimedAt: null })
+    .where(
+      and(
+        eq(schema.shares.id, share.id),
+        eq(schema.shares.status, 'pending'),
+        or(isNull(schema.shares.userId), eq(schema.shares.userId, order.userId)),
+      ),
+    )
+    .returning();
+  if (!paid.length) {
+    const fresh = await db.query.shares.findFirst({ where: eq(schema.shares.id, share.id) });
+    const reason = fresh?.userId === order.userId && fresh.status === 'paid' ? 'duplicate' : 'seat_lost';
+    return void (await refundDueWrite(db, order.id, reason));
+  }
+  await db
+    .update(schema.bookings)
+    .set({ status: 'confirmed', holdExpiresAt: null })
+    .where(and(eq(schema.bookings.id, booking.id), eq(schema.bookings.status, 'held')));
+
+  // The host may have cancelled between our read and the seat update; the
+  // cancel then missed this payment, so flag it here.
+  const after = await db.query.bookings.findFirst({ where: eq(schema.bookings.id, booking.id) });
+  if (after?.status === 'cancelled') await refundCancelled(db, order, share.id);
 }
 
-/** Keeps what was bought in the description and adds why it is owed back. */
-const sqlAppend = (suffix: string) => sql`${schema.paymentOrders.description} || ' ' || ${suffix}`;
+/** A payment for a game that was called off: the seat shows refund due to the player too. */
+async function refundCancelled(db: Db, order: OrderRow, shareId: string) {
+  await db.batch([
+    refundDueWrite(db, order.id, 'cancelled'),
+    db
+      .update(schema.shares)
+      .set({ status: 'refund_due', userId: order.userId })
+      .where(
+        and(
+          eq(schema.shares.id, shareId),
+          inArray(schema.shares.status, ['pending', 'void', 'paid']),
+          or(isNull(schema.shares.userId), eq(schema.shares.userId, order.userId ?? '')),
+        ),
+      ),
+  ]);
+}
+
+/**
+ * The hold ran out while the player was paying. Takes the court back if it
+ * is still free. True when the booking is live again, including when a
+ * concurrent payment for another seat revived it first.
+ */
+async function revive(db: Db, booking: typeof schema.bookings.$inferSelect): Promise<boolean> {
+  try {
+    await db.batch([
+      db.insert(schema.bookingSlots).values(
+        slotStarts(booking.startsAt, booking.endsAt).map((slotStart) => ({
+          bookingId: booking.id,
+          courtId: booking.courtId,
+          slotStart,
+        })),
+      ),
+      db
+        .update(schema.bookings)
+        .set({ status: 'confirmed', holdExpiresAt: null })
+        .where(and(eq(schema.bookings.id, booking.id), eq(schema.bookings.status, 'expired'))),
+      db
+        .update(schema.shares)
+        .set({ status: 'pending' })
+        .where(and(eq(schema.shares.bookingId, booking.id), eq(schema.shares.status, 'void'))),
+      db.update(schema.matches).set({ status: 'open' }).where(eq(schema.matches.bookingId, booking.id)),
+    ]);
+    return true;
+  } catch (err) {
+    if (!isUniqueViolation(err)) throw err;
+    const now = await db.query.bookings.findFirst({ where: eq(schema.bookings.id, booking.id) });
+    return now?.status === 'confirmed';
+  }
+}
 
 async function settleMembership(db: Db, membershipId: string, now: number) {
   const m = await db.query.memberships.findFirst({ where: eq(schema.memberships.id, membershipId) });
@@ -246,14 +299,55 @@ async function settleBilling(db: Db, billingId: string, now: number) {
   ]);
 }
 
-/** The server key that signed a notification for this order. */
-export async function serverKeyForOrder(db: Db, env: Bindings, orderId: string): Promise<string | null> {
+/** The Midtrans account an order was created on: its server key and environment. */
+export async function accountForOrder(
+  db: Db,
+  env: Bindings,
+  orderId: string,
+): Promise<{ serverKey: string; mode: 'sandbox' | 'production' } | null> {
   const order = await db.query.paymentOrders.findFirst({ where: eq(schema.paymentOrders.id, orderId) });
   if (!order || order.provider !== 'midtrans') return null;
-  if (order.kind === 'billing') return env.MIDTRANS_SERVER_KEY ?? null;
+  if (order.kind === 'billing') {
+    if (!env.MIDTRANS_SERVER_KEY) return null;
+    return { serverKey: env.MIDTRANS_SERVER_KEY, mode: env.MIDTRANS_PRODUCTION === 'true' ? 'production' : 'sandbox' };
+  }
   const club = await db.query.clubs.findFirst({ where: eq(schema.clubs.id, order.clubId) });
   if (!club?.midtransServerKeyEnc) return null;
-  return unseal(club.midtransServerKeyEnc, env.PAYMENT_KEY_SECRET);
+  return {
+    serverKey: await unseal(club.midtransServerKeyEnc, env.PAYMENT_KEY_SECRET),
+    mode: club.midtransProduction ? 'production' : 'sandbox',
+  };
+}
+
+const apiBase = (mode: 'sandbox' | 'production') =>
+  mode === 'production' ? 'https://api.midtrans.com' : 'https://api.sandbox.midtrans.com';
+
+/**
+ * Asks Midtrans for the order's current status. A valid signature proves the
+ * notification came from Midtrans, but asking again before we confirm a seat
+ * means a replayed or out-of-order notification cannot settle anything the
+ * account does not show as paid. Null when Midtrans could not be reached.
+ */
+export async function fetchStatus(
+  account: { serverKey: string; mode: 'sandbox' | 'production' },
+  orderId: string,
+  fetcher: typeof fetch = fetch,
+): Promise<MidtransNotification | null> {
+  try {
+    const res = await fetcher(`${apiBase(account.mode)}/v2/${encodeURIComponent(orderId)}/status`, {
+      headers: { Accept: 'application/json', Authorization: `Basic ${btoa(`${account.serverKey}:`)}` },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as MidtransNotification;
+  } catch {
+    return null;
+  }
+}
+
+/** Midtrans sends amounts as strings like `150000.00`. */
+export function amountMatches(grossAmount: string | undefined, amountIdr: number): boolean {
+  if (!grossAmount || !/^\d+(\.\d{1,2})?$/.test(grossAmount)) return false;
+  return Number(grossAmount) === amountIdr;
 }
 
 export type MidtransNotification = {

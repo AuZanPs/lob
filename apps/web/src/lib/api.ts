@@ -67,7 +67,50 @@ export function isApiError(error: unknown, code?: string): error is ApiError {
   return code === undefined || error.code === code;
 }
 
-export function errorMessage(error: unknown): string {
+/**
+ * Plain words for the API's error codes. Anything without a code falls back
+ * to the server's own message, then to a generic line.
+ */
+const MESSAGES: Record<string, string> = {
+  slot_taken: 'Someone just booked that time. Pick another one.',
+  full: 'Every seat in this game has just been taken.',
+  level: 'This match is for players at another level.',
+  already_joined: 'You already have a seat in this game.',
+  too_late: 'It is too late to cancel online. Message the club if plans change.',
+  plan_limit: 'Your plan has no room for more courts. Change plan in Billing to add one.',
+  payments_not_configured: 'This club has not set up online payments yet. Book with the club directly.',
+  club_inactive: 'This club is not taking online bookings right now.',
+  rate_limited: 'Too many tries in a short time. Wait a minute, then try again.',
+  already_held: 'You already have a court held and waiting for payment. Pay for it or let it lapse first.',
+  too_many_holds: 'You have too many unpaid bookings open. Pay for one or let them lapse, then try again.',
+  invalid_split: 'That number of players does not fit this court. Pick another split.',
+  expired: 'This seat’s hold ran out before it was paid. Book or join again.',
+  owner_only: 'Only the club’s owner can change this.',
+  not_due: 'This refund is already marked as sent.',
+  zero_amount: 'There is nothing to pay.',
+  invalid: 'Check the details and try again.',
+  too_far: 'That date is further ahead than this club takes bookings.',
+  past: 'That game has already started or finished.',
+  closed: 'That time is outside the club’s opening hours.',
+  payment_provider: 'The payment page could not be opened. Try again in a moment.',
+  network: 'Could not reach Lob. Check your connection and try again.',
+  unauthorized: 'Sign in to continue.',
+  forbidden: 'You do not have access to this.',
+};
+
+const GENERIC = 'Something went wrong. Try again.';
+
+export function errorMessage(error: unknown, overrides: Partial<Record<string, string>> = {}): string {
+  if (error instanceof ApiError) {
+    const code = error.code ?? (error.status === 429 ? 'rate_limited' : null);
+    if (code) {
+      const text = overrides[code] ?? MESSAGES[code];
+      if (text) return text;
+    }
+    if (error.status >= 500) return 'Something went wrong on our side. Try again in a moment.';
+    if (error.message) return error.message;
+    return GENERIC;
+  }
   if (error instanceof Error && error.message) return error.message;
-  return 'Something went wrong. Try again.';
+  return GENERIC;
 }

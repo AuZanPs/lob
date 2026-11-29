@@ -1,15 +1,14 @@
-import { formatIdr, type MockPayment } from '@lob/shared';
+import { formatIdr, type MockPayment, type PaymentStatusDto } from '@lob/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
-import { Badge, Button, Spinner } from '../components/Button';
+import { Badge, Button, ButtonLink, Spinner } from '../components/Button';
 import { AlertIcon, CheckCircleIcon, InfoIcon } from '../components/icons';
 import { ErrorState, PageSkeleton } from '../components/States';
 import { api, errorMessage } from '../lib/api';
 import { qk } from '../lib/query';
 import { Title } from '../components/Title';
 
-type PaymentStatus = { orderId: string; status: 'pending' | 'paid' | 'failed'; returnTo: string };
 
 /** Paths stay in the app; anything else is a full navigation. */
 function useGo() {
@@ -50,9 +49,9 @@ export function PayTest() {
         <ErrorState error={payment.error} onRetry={() => void payment.refetch()} />
       ) : (
         <div className="grid gap-5 pt-6">
-          <div className="banner" role="note">
+          <div className="banner banner--warn" role="note">
             <InfoIcon />
-            <span>
+            <span className="banner__body">
               <strong>Test mode, no money moves.</strong> The club has not connected Midtrans yet.
               Approve or fail this payment to see what happens next.
             </span>
@@ -68,7 +67,7 @@ export function PayTest() {
             </div>
             <p className="pay-card__amount">{formatIdr(payment.data.amountIdr)}</p>
             <p className="muted">{payment.data.description}</p>
-            <p className="text-xs text-muted">Order {payment.data.orderId}</p>
+            <p className="text-sm text-muted tabular">Order {payment.data.orderId}</p>
             {decide.isError ? (
               <p className="form-error" role="alert">
                 {errorMessage(decide.error)}
@@ -120,7 +119,7 @@ export function PayReturn() {
 
   const status = useQuery({
     queryKey: qk.paymentStatus(orderId),
-    queryFn: () => api<PaymentStatus>(`/api/payments/status/${encodeURIComponent(orderId)}`),
+    queryFn: () => api<PaymentStatusDto>(`/api/payments/status/${encodeURIComponent(orderId)}`),
     enabled: Boolean(orderId),
     refetchInterval: (q) => {
       if (q.state.data && q.state.data.status !== 'pending') return false;
@@ -157,6 +156,9 @@ export function PayReturn() {
     return (
       <div className="page page--form">
         <ErrorState title="No payment to check" error={new Error('This link is missing its order number.')} />
+        <ButtonLink to="/me" variant="primary">
+          Go to my games
+        </ButtonLink>
       </div>
     );
   }
@@ -164,9 +166,9 @@ export function PayReturn() {
   return (
     <div className="page page--form">
       <Title>Payment · Lob</Title>
-      <section className="pay-card mt-6" aria-live="polite">
+      <section className="pay-card mt-6" aria-live="polite" aria-busy={!s || s === 'pending'}>
         {status.isError ? (
-          <ErrorState error={status.error} onRetry={() => void status.refetch()} />
+          <ErrorState error={status.error} onRetry={() => void status.refetch()} retrying={status.isFetching} />
         ) : s === 'paid' ? (
           <>
             <CheckCircleIcon size={36} className="text-success" />

@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
 import {
   SLOT_STEP_MIN,
   dateKeyAt,
@@ -19,6 +19,7 @@ import { isUniqueViolation, schema } from '../db';
 import type { ClubRow } from './club';
 import { clubCourts, clubRules } from './club';
 import { fail } from './http';
+import { newId } from './ids';
 
 const MIN = 60_000;
 
@@ -98,17 +99,31 @@ export async function availability(db: Db, club: ClubRow, date: DateKey, now = D
       ),
     );
   const takenSet = new Set(taken.map((t) => `${t.courtId}:${t.slotStart}`));
+  // Hours can change after games were booked. Those games stay, so the grid
+  // stretches to show them as taken, and the time outside the new hours that
+  // nobody booked reads as closed.
+  const takenMins = taken.map((t) => Math.round((t.slotStart - dayStart) / MIN));
+  const { from, to } = gridRange(club.openMin, club.closeMin, takenMins);
   const weekday = weekdayOf(date);
   return {
     date,
     courts: courts.map((court) => {
       const slots: AvailabilitySlot[] = [];
-      for (let m = club.openMin; m < club.closeMin; m += SLOT_STEP_MIN) {
+      for (let m = from; m < to; m += SLOT_STEP_MIN) {
         const at = dayStart + m * MIN;
         const rule = ruleFor(rules, court.id, weekday, m);
+        const open = m >= club.openMin && m < club.closeMin;
         slots.push({
           startMin: m,
-          state: at < now ? 'past' : takenSet.has(`${court.id}:${at}`) ? 'taken' : 'free',
+          state: takenSet.has(`${court.id}:${at}`)
+            ? at < now
+              ? 'past'
+              : 'taken'
+            : !open
+              ? 'closed'
+              : at < now
+                ? 'past'
+                : 'free',
           pricePerHour: rule?.pricePerHour ?? court.basePricePerHour,
           label: rule?.label ?? null,
         });
@@ -116,6 +131,22 @@ export async function availability(db: Db, club: ClubRow, date: DateKey, now = D
       return { courtId: court.id, slots };
     }),
   };
+}
+
+/**
+ * The half hours a day's grid covers: the opening hours, widened to any
+ * booked slot outside them, kept on the 30-minute grid within the day.
+ */
+export function gridRange(openMin: number, closeMin: number, takenMins: number[]) {
+  let from = Math.max(0, Math.min(openMin, closeMin));
+  let to = Math.min(24 * 60, Math.max(openMin, closeMin));
+  for (const m of takenMins) {
+    if (m < 0 || m >= 24 * 60) continue;
+    const slot = m - (m % SLOT_STEP_MIN);
+    from = Math.min(from, slot);
+    to = Math.max(to, slot + SLOT_STEP_MIN);
+  }
+  return { from: from - (from % SLOT_STEP_MIN), to };
 }
 
 /**
@@ -151,7 +182,10 @@ export function checkTime(
   windowDays: number,
   now = Date.now(),
 ) {
-  if (startMin % SLOT_STEP_MIN !== 0) fail(422, 'Start on the hour or half hour.', 'invalid_time');
+  if (!Number.isInteger(startMin) || startMin % SLOT_STEP_MIN !== 0) fail(422, 'Start on the hour or half hour.', 'invalid_time');
+  if (!Number.isInteger(durationMin) || durationMin <= 0 || durationMin % SLOT_STEP_MIN !== 0) {
+    fail(422, 'Book in steps of 30 minutes.', 'invalid_time');
+  }
   if (startMin < club.openMin || startMin + durationMin > club.closeMin) {
     fail(422, 'That time is outside the club’s opening hours.', 'closed');
   }
@@ -203,6 +237,8 @@ export function bookingDto(loaded: LoadedBooking, viewerId: string | null, staff
     clubId: club.id,
     clubSlug: club.slug,
     clubName: club.name,
+    clubAddress: club.address,
+    cancelHours: club.cancelHours,
     courtId: court.id,
     courtName: court.name,
     sport: court.sport,
@@ -315,12 +351,55 @@ export async function claimSeat(db: Db, bookingId: string, user: { id: string; n
   return claimed[0] ?? fail(409, 'All seats in this game are taken.', 'full');
 }
 
-/** Cancels a booking: frees the court, voids unpaid shares, flags paid ones for refund. */
-export async function cancelBooking(db: Db, booking: BookingRow) {
+/**
+ * Cancels a booking: frees the court, voids unpaid shares, and flags paid
+ * ones for refund, both on the seat and on the payment that paid it. A seat
+ * paid at the desk has no payment order, so one is recorded here as cash
+ * owed back. The online orders are flagged by a subquery inside the same
+ * batch, so a payment landing mid-cancel is either flagged here or caught by
+ * `settleShare` afterwards.
+ */
+export async function cancelBooking(db: Db, booking: BookingRow, now = Date.now()) {
   if (booking.status === 'cancelled' || booking.status === 'expired') return;
-  await db.batch([
+  const paid = await db
+    .select()
+    .from(schema.shares)
+    .where(and(eq(schema.shares.bookingId, booking.id), eq(schema.shares.status, 'paid')));
+  const online = paid.length
+    ? await db
+        .select({ refId: schema.paymentOrders.refId })
+        .from(schema.paymentOrders)
+        .where(
+          and(
+            eq(schema.paymentOrders.kind, 'share'),
+            eq(schema.paymentOrders.status, 'paid'),
+            inArray(schema.paymentOrders.refId, paid.map((s) => s.id)),
+          ),
+        )
+    : [];
+  const viaOrder = new Set(online.map((o) => o.refId));
+  const atDesk = paid.filter((s) => !viaOrder.has(s.id));
+
+  const writes: Write[] = [
     db.delete(schema.bookingSlots).where(eq(schema.bookingSlots.bookingId, booking.id)),
     db.update(schema.bookings).set({ status: 'cancelled', holdExpiresAt: null }).where(eq(schema.bookings.id, booking.id)),
+    db
+      .update(schema.paymentOrders)
+      .set({ refundStatus: 'due', refundReason: 'cancelled' })
+      .where(
+        and(
+          eq(schema.paymentOrders.kind, 'share'),
+          eq(schema.paymentOrders.status, 'paid'),
+          isNull(schema.paymentOrders.refundStatus),
+          inArray(
+            schema.paymentOrders.refId,
+            db
+              .select({ id: schema.shares.id })
+              .from(schema.shares)
+              .where(and(eq(schema.shares.bookingId, booking.id), eq(schema.shares.status, 'paid'))),
+          ),
+        ),
+      ),
     db
       .update(schema.shares)
       .set({ status: 'refund_due' })
@@ -330,6 +409,73 @@ export async function cancelBooking(db: Db, booking: BookingRow) {
       .set({ status: 'void' })
       .where(and(eq(schema.shares.bookingId, booking.id), eq(schema.shares.status, 'pending'))),
     db.update(schema.matches).set({ status: 'cancelled' }).where(eq(schema.matches.bookingId, booking.id)),
+  ];
+  if (atDesk.length) {
+    writes.push(
+      db.insert(schema.paymentOrders).values(
+        atDesk.map((s) => ({
+          id: `c_${s.id}_${newId(6)}`,
+          kind: 'share' as const,
+          refId: s.id,
+          clubId: booking.clubId,
+          userId: s.userId,
+          amountIdr: s.amountIdr,
+          description: `Seat ${s.seat}, paid at the desk`,
+          status: 'paid' as const,
+          provider: 'cash' as const,
+          returnTo: `/bookings/${booking.id}`,
+          createdAt: now,
+          paidAt: s.paidAt ?? now,
+          refundStatus: 'due' as const,
+          refundReason: 'cancelled' as const,
+        })),
+      ),
+    );
+  }
+  await db.batch(writes as [Write, ...Write[]]);
+}
+
+/** A live hold by this player on this court that overlaps [startsAt, endsAt). */
+export async function overlappingHold(db: Db, userId: string, courtId: string, startsAt: number, endsAt: number) {
+  return db.query.bookings.findFirst({
+    where: and(
+      eq(schema.bookings.hostUserId, userId),
+      eq(schema.bookings.courtId, courtId),
+      eq(schema.bookings.status, 'held'),
+      lt(schema.bookings.startsAt, endsAt),
+      gt(schema.bookings.endsAt, startsAt),
+    ),
+  });
+}
+
+/** How many unpaid holds a player has at a club right now. */
+export async function heldCount(db: Db, userId: string, clubId: string) {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)` })
+    .from(schema.bookings)
+    .where(
+      and(
+        eq(schema.bookings.hostUserId, userId),
+        eq(schema.bookings.clubId, clubId),
+        eq(schema.bookings.status, 'held'),
+      ),
+    );
+  return Number(row?.n ?? 0);
+}
+
+/** Frees a booking whose first payment never started, so it does not sit on the court. */
+export async function dropHold(db: Db, bookingId: string) {
+  await db.batch([
+    db.delete(schema.bookingSlots).where(eq(schema.bookingSlots.bookingId, bookingId)),
+    db
+      .update(schema.bookings)
+      .set({ status: 'expired' })
+      .where(and(eq(schema.bookings.id, bookingId), eq(schema.bookings.status, 'held'))),
+    db
+      .update(schema.shares)
+      .set({ status: 'void' })
+      .where(and(eq(schema.shares.bookingId, bookingId), eq(schema.shares.status, 'pending'))),
+    db.update(schema.matches).set({ status: 'cancelled' }).where(eq(schema.matches.bookingId, bookingId)),
   ]);
 }
 

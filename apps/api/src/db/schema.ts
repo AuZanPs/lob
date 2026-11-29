@@ -300,13 +300,25 @@ export const paymentOrders = sqliteTable(
     amountIdr: integer('amount_idr').notNull(),
     description: text('description').notNull(),
     status: text('status', { enum: ['pending', 'paid', 'failed'] }).notNull(),
-    provider: text('provider', { enum: ['midtrans', 'test'] }).notNull(),
+    /** `cash` records money taken at the desk, so a cancelled game can owe it back. */
+    provider: text('provider', { enum: ['midtrans', 'test', 'cash'] }).notNull(),
     redirectUrl: text('redirect_url'),
     returnTo: text('return_to').notNull(),
     createdAt: integer('created_at').notNull(),
     paidAt: integer('paid_at'),
+    /**
+     * Set when the club owes this payment back. Lob never moves the money:
+     * the club refunds from its own Midtrans dashboard (or at the desk) and
+     * marks it refunded.
+     */
+    refundStatus: text('refund_status', { enum: ['due', 'refunded'] }),
+    refundReason: text('refund_reason', { enum: ['cancelled', 'seat_lost', 'duplicate'] }),
+    refundedAt: integer('refunded_at'),
   },
-  (t) => [index('payment_orders_ref_idx').on(t.kind, t.refId)],
+  (t) => [
+    index('payment_orders_ref_idx').on(t.kind, t.refId),
+    index('payment_orders_refund_idx').on(t.clubId, t.refundStatus),
+  ],
 );
 
 export const billingOrders = sqliteTable(

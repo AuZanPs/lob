@@ -1,5 +1,6 @@
-import { useId, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { groupDigits, parseDigits } from '../lib/format';
+import { AlertIcon, EyeIcon, EyeOffIcon } from './icons';
 
 /** A label, the control, a hint and an error, wired together by id. */
 export function Field({
@@ -40,6 +41,7 @@ export function Field({
       ) : null}
       {error ? (
         <p id={errorId} className="field__error">
+          <AlertIcon size={16} className="mt-0.5 flex-none" />
           {error}
         </p>
       ) : null}
@@ -117,4 +119,54 @@ export function fieldErrors(issues: { path: PropertyKey[]; message: string }[]):
     if (!(key in out)) out[key] = issue.message;
   }
   return out;
+}
+
+/** A password field with a show and hide button. */
+export function PasswordInput({
+  value,
+  onChange,
+  autoComplete,
+  ...rest
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  autoComplete: 'current-password' | 'new-password';
+  id?: string;
+  'aria-describedby'?: string;
+  'aria-invalid'?: true;
+}) {
+  const [shown, setShown] = useState(false);
+  return (
+    <div className="reveal">
+      <input
+        className="input"
+        type={shown ? 'text' : 'password'}
+        autoComplete={autoComplete}
+        autoCapitalize="none"
+        spellCheck={false}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        {...rest}
+      />
+      <button
+        type="button"
+        className="reveal__toggle"
+        aria-label={shown ? 'Hide password' : 'Show password'}
+        aria-pressed={shown}
+        onClick={() => setShown((v) => !v)}
+      >
+        {shown ? <EyeOffIcon size={20} /> : <EyeIcon size={20} />}
+      </button>
+    </div>
+  );
+}
+
+/** The form-level error line, with its icon. */
+export function FormError({ children }: { children: ReactNode }) {
+  return (
+    <p className="form-error" role="alert">
+      <AlertIcon size={18} />
+      <span>{children}</span>
+    </p>
+  );
 }

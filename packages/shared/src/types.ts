@@ -64,6 +64,8 @@ export type PublicClub = {
   closeMin: number;
   bookingWindowDays: number;
   cancelHours: number;
+  /** Minutes an unpaid booking or claimed seat keeps its place. */
+  holdMinutes: number;
   /** False when the club's subscription lapsed: the page shows, booking is off. */
   acceptingBookings: boolean;
   courts: CourtDto[];
@@ -109,6 +111,9 @@ export type BookingDto = {
   clubId: string;
   clubSlug: string;
   clubName: string;
+  clubAddress: string | null;
+  /** Hours before the game a host can still cancel a confirmed booking. */
+  cancelHours: number;
   courtId: string;
   courtName: string;
   sport: Sport;
@@ -215,6 +220,9 @@ export type ClubOverview = {
     occupancy: number;
     bookings: number;
     openMatches: number;
+    /** Payments the club has to send back (any date), and their total. */
+    refundsDue: number;
+    refundsDueIdr: number;
   };
   week: { date: DateKey; paidIdr: number; occupancy: number }[];
 };
@@ -253,4 +261,33 @@ export type MockPayment = {
   description: string;
   status: 'pending' | 'paid' | 'failed';
   returnTo: string;
+};
+
+export type PaymentStatusDto = {
+  orderId: string;
+  status: 'pending' | 'paid' | 'failed';
+  returnTo: string;
+};
+
+/**
+ * A payment the club owes back: a paid seat on a cancelled game, or a payment
+ * that arrived after its seat went to someone else.
+ */
+export type RefundRow = {
+  orderId: string;
+  kind: 'share' | 'membership';
+  amountIdr: number;
+  description: string;
+  /**
+   * `cancelled`: the game was cancelled after this seat was paid.
+   * `seat_lost`: the payment landed after the seat or court went to someone else.
+   * `duplicate`: the seat was already paid by an earlier payment.
+   */
+  reason: 'cancelled' | 'seat_lost' | 'duplicate';
+  playerName: string | null;
+  playerEmail: string | null;
+  bookingId: string | null;
+  paidAt: number | null;
+  status: 'due' | 'refunded';
+  refundedAt: number | null;
 };

@@ -5,7 +5,7 @@ import type { z } from 'zod';
 /** An error the client can act on: `{ error, code }` with a status. */
 export class ApiFailure extends HTTPException {
   constructor(
-    status: 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502,
+    status: 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502 | 503,
     message: string,
     readonly code?: string,
   ) {

@@ -32,6 +32,23 @@ database_name = "lob-local"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "drizzle"
 
+# Rate limits (lib/limits.ts). Both are optional: remove them and nothing is
+# limited. AUTH_LIMIT counts sign-in, sign-up and account mail per IP;
+# ACTION_LIMIT counts bookings, joins and payment starts per account. The
+# period must be 10 or 60 seconds. `wrangler dev` simulates them locally.
+[[ratelimits]]
+name = "AUTH_LIMIT"
+namespace_id = "1001"
+simple = { limit = 20, period = 60 }
+
+[[ratelimits]]
+name = "ACTION_LIMIT"
+namespace_id = "1002"
+simple = { limit = 30, period = 60 }
+
+# Account mail is off locally: verification and reset links are printed to
+# the Worker log, and sign-up does not wait for verification.
+
 # ─── Production ────────────────────────────────────────────────────────────
 # Fill in database_id after `wrangler d1 create lob`, set APP_URL to your
 # domain, and set the secrets listed in README.md with `wrangler secret put`.
@@ -41,6 +58,7 @@ name = "lob"
 [env.production.vars]
 APP_URL = "https://lob.example"
 PAYMENTS_MODE = "live"
+# EMAIL_FROM = "Lob <hello@mail.lob.example>"
 
 [[env.production.d1_databases]]
 binding = "DB"
@@ -50,3 +68,22 @@ migrations_dir = "drizzle"
 
 [env.production.triggers]
 crons = ["*/5 * * * *"]
+
+# Bindings are not inherited by environments, so production lists its own.
+# Namespace ids are account-wide: keep these apart from other Workers.
+[[env.production.ratelimits]]
+name = "AUTH_LIMIT"
+namespace_id = "2001"
+simple = { limit = 20, period = 60 }
+
+[[env.production.ratelimits]]
+name = "ACTION_LIMIT"
+namespace_id = "2002"
+simple = { limit = 30, period = 60 }
+
+# Account mail through Cloudflare Email Service. Onboard a sending domain in
+# the dashboard (Email > Email Sending), then uncomment the binding and set
+# EMAIL_FROM under [env.production.vars], e.g. "Lob <hello@mail.lob.example>".
+# With both set, sign-up waits for the player to confirm their address.
+# [[env.production.send_email]]
+# name = "EMAIL"

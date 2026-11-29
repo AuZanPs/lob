@@ -1,12 +1,11 @@
 /* The thermal ticket (components/Ticket): paper with a torn edge. The feed
-   slot clips the paper while it prints down out of it. Paper stays paper in
-   dark mode. */
+   slot clips the paper while it prints down out of it. A warm off-white
+   stock in light mode, a dark stock in dark mode; a hairline edge follows
+   the torn bottom, with no drop shadow. */
 @layer components {
   .ticket-wrap {
-    filter: drop-shadow(0 1px 0 rgb(15 18 22 / 0.1)) drop-shadow(0 14px 22px rgb(15 18 22 / 0.1));
-  }
-  [data-mode='dark'] .ticket-wrap {
-    filter: drop-shadow(0 14px 28px rgb(0 0 0 / 0.45));
+    min-width: 0;
+    filter: drop-shadow(0 0 0.6px var(--receipt-edge)) drop-shadow(0 0 0.6px var(--receipt-edge));
   }
   .ticket-feed {
     overflow: hidden;
@@ -20,8 +19,8 @@
     background-color: var(--receipt-paper);
     /* A faint thermal grain, drawn rather than photographed. */
     background-image:
-      repeating-linear-gradient(0deg, rgb(17 17 16 / 0.018) 0 1px, transparent 1px 3px),
-      repeating-linear-gradient(90deg, rgb(17 17 16 / 0.012) 0 1px, transparent 1px 4px);
+      repeating-linear-gradient(0deg, var(--receipt-grain) 0 1px, transparent 1px 3px),
+      repeating-linear-gradient(90deg, var(--receipt-grain) 0 1px, transparent 1px 4px);
     color: var(--receipt-ink);
     font-family: var(--font-print);
     font-size: 0.8125rem;

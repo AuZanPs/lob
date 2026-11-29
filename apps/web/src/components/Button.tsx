@@ -2,9 +2,10 @@ import type { ComponentPropsWithoutRef, ReactNode, Ref } from 'react';
 import { Link, type LinkProps } from 'react-router';
 import { tv, type VariantProps } from 'tailwind-variants';
 
-/* 44px by default, a pill on public pages, a 16px corner in the app. Ink
-   fills the primary action; the hero's cobalt is its own variant and lives
-   on the homepage only. Hover only where a fine pointer can hover. */
+/* Bukulist's button: 44px by default (48 large, 36 compact), an 8px corner
+   in the app and a pill on public pages. Ink fills the primary action; the
+   hero's optic yellow is its own variant and stays rare. Hover
+   only where a fine pointer can hover; a press settles to 0.97. */
 export const button = tv({
   base: [
     'relative inline-flex items-center justify-center gap-2 font-semibold whitespace-nowrap select-none no-underline',
@@ -12,7 +13,7 @@ export const button = tv({
     'transition-[background-color,color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]',
     'outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]',
     'disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50',
-    'data-[pending=true]:cursor-progress data-[pending=true]:opacity-100',
+    'data-[pending=true]:cursor-progress data-[pending=true]:!opacity-100',
   ],
   variants: {
     variant: {
@@ -24,11 +25,11 @@ export const button = tv({
       ghost: 'bg-transparent text-ink hover:bg-control active:bg-selection',
       quiet: 'bg-transparent text-muted hover:bg-control hover:text-ink active:bg-selection',
       danger:
-        'bg-transparent text-error shadow-[inset_0_0_0_1px_var(--error)] hover:bg-[color-mix(in_oklch,var(--error)_8%,transparent)]',
-      cobalt: 'bg-cobalt text-on-cobalt hover:bg-cobalt-strong active:bg-cobalt-pressed focus-visible:outline-cobalt',
+        'bg-transparent text-error shadow-[inset_0_0_0_1px_var(--error)] hover:bg-[var(--error-soft)] active:bg-[var(--error-soft)]',
+      lob: 'bg-lob text-on-lob shadow-[inset_0_0_0_1px_var(--accent-lob-edge)] hover:bg-lob-strong active:bg-lob-pressed',
     },
     size: {
-      sm: 'min-h-9 px-3 text-[13px] [&_svg]:size-4',
+      sm: 'min-h-9 px-3 text-sm [&_svg]:size-4',
       md: 'min-h-11 px-4 text-sm [&_svg]:size-[18px]',
       lg: 'min-h-12 px-5 text-[15px] [&_svg]:size-5',
       xl: 'min-h-[52px] px-7 text-base [&_svg]:size-5',
@@ -36,7 +37,7 @@ export const button = tv({
       'icon-sm': 'size-9 [&_svg]:size-[18px]',
     },
     shape: {
-      control: 'rounded-[var(--radius-control)]',
+      control: 'rounded-[var(--radius-button)]',
       pill: 'rounded-full',
     },
     block: { true: 'w-full' },
@@ -100,10 +101,11 @@ export function ButtonAnchor({ variant, size, shape, block, className, ...rest }
   return <a className={button({ variant, size, shape, block, class: className })} {...rest} />;
 }
 
-/* Filter chips and toggles: they turn ink when pressed. */
+/* Filter chips and toggles (Bukulist's `.chip`): 36px, an 8px corner, ink
+   when pressed. The `after` box stretches the touch target to 44px. */
 export const chip = tv({
   base: [
-    'relative inline-flex min-h-9 flex-none items-center justify-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold whitespace-nowrap select-none',
+    'relative inline-flex min-h-9 flex-none items-center justify-center gap-1.5 rounded-[var(--radius-chip)] px-3 text-sm font-medium whitespace-nowrap select-none',
     "after:absolute after:inset-x-0 after:-inset-y-1 after:content-['']",
     'bg-control text-muted hover:bg-selection hover:text-ink',
     'transition-[background-color,color,transform] duration-150 active:scale-[0.97]',
@@ -129,9 +131,9 @@ export const badge = tv({
       neutral: 'bg-control text-muted',
       ink: 'bg-action text-on-action',
       outline: 'shadow-[inset_0_0_0_1px_var(--line-strong)] text-ink',
-      success: 'bg-[color-mix(in_oklch,var(--success)_14%,var(--bg))] text-success',
+      success: 'bg-[var(--success-soft)] text-success',
       warn: 'bg-[var(--warning-bg)] text-[var(--warning-ink)]',
-      error: 'bg-[color-mix(in_oklch,var(--error)_12%,var(--bg))] text-error',
+      error: 'bg-[var(--error-soft)] text-error',
     },
   },
   defaultVariants: { tone: 'neutral' },

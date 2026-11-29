@@ -1,5 +1,6 @@
 import { and, asc, eq, gt } from 'drizzle-orm';
 import {
+  DEFAULT_HOLD_MIN,
   courtLimit,
   type ClubPlanState,
   type CourtDto,
@@ -128,6 +129,7 @@ export async function publicClub(db: Db, club: ClubRow, userId: string | null): 
     closeMin: club.closeMin,
     bookingWindowDays: Math.max(club.bookingWindowDays, mine?.bookingWindowDays ?? 0),
     cancelHours: club.cancelHours,
+    holdMinutes: club.holdMinutes || DEFAULT_HOLD_MIN,
     acceptingBookings: planState(club).active,
     courts: courts.map(courtDto),
     membershipPlans: plans.map(planDto),

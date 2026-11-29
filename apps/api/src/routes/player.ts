@@ -6,6 +6,8 @@ import { and, desc, eq, inArray, or } from 'drizzle-orm';
 import { Hono } from 'hono';
 import {
   DEFAULT_HOLD_MIN,
+  SEATS_PER_SPORT,
+  SPORT_LABEL,
   applyDiscount,
   createBookingSchema,
   dateKeyAt,
@@ -30,9 +32,12 @@ import {
   cancelBooking,
   checkTime,
   claimSeat,
+  dropHold,
+  heldCount,
   insertBooking,
   loadBooking,
   openMatches,
+  overlappingHold,
   releaseLapsed,
   availability,
 } from '../lib/bookings';
@@ -40,10 +45,14 @@ import { activeMembership, clubBySlug, clubRules, planState, publicClub } from '
 import { body, fail } from '../lib/http';
 import { newId } from '../lib/ids';
 import { clubAccount, startPayment } from '../lib/payments';
+import { limitAction } from '../lib/limits';
 import { requireUser } from '../lib/session';
 import type { AppContext } from '../types';
 
 const app = new Hono<AppContext>();
+
+/** Unpaid bookings one player may hold at a club at once. */
+const MAX_HOLDS = 3;
 
 // ─── Me ────────────────────────────────────────────────────────────────────
 async function meDto(c: { var: AppContext['Variables'] }, userId: string): Promise<Me> {
@@ -129,6 +138,7 @@ app.get('/clubs/:slug/matches', async (c) => {
 app.post('/clubs/:slug/bookings', async (c) => {
   const user = requireUser(c);
   const db = c.var.db;
+  await limitAction(c.env, user.id);
   const input = await body(c, createBookingSchema);
   const club = await clubBySlug(db, c.req.param('slug'));
   if (!planState(club).active) fail(403, 'This club is not taking online bookings right now.', 'club_inactive');
@@ -136,12 +146,23 @@ app.post('/clubs/:slug/bookings', async (c) => {
   const account = await clubAccount(c.env, club);
   const court = await db.query.courts.findFirst({ where: eq(schema.courts.id, input.courtId) });
   if (!court || court.clubId !== club.id || !court.active) fail(404, 'Court not found.', 'not_found');
+  const seats = SEATS_PER_SPORT[court!.sport];
+  if (input.split > seats) fail(422, `${SPORT_LABEL[court!.sport]} is played ${seats} to a court.`, 'invalid_split');
   if (input.openMatch && input.split < 2) fail(422, 'An open match needs at least one seat to fill.', 'invalid');
 
   const membership = await activeMembership(db, club.id, user.id);
   const windowDays = Math.max(club.bookingWindowDays, membership?.bookingWindowDays ?? 0);
   const { startsAt, endsAt } = checkTime(club, input.date, input.startMin, input.durationMin, windowDays);
   await releaseLapsed(db, club.id);
+  // A second tap on Book, or a back-button retry, should land on the first
+  // hold rather than read as someone else taking the court.
+  if (await overlappingHold(db, user.id, court!.id, startsAt, endsAt)) {
+    fail(409, 'You already have this time on hold. Pay for it from My bookings, or wait for the hold to lapse.', 'already_held');
+  }
+  // Holds cost nothing for a few minutes, so cap how many one player keeps.
+  if ((await heldCount(db, user.id, club.id)) >= MAX_HOLDS) {
+    fail(409, `You have ${MAX_HOLDS} unpaid bookings here. Pay for one or let it lapse first.`, 'too_many_holds');
+  }
 
   const rules = await clubRules(db, club.id);
   const fullPrice = priceBooking({
@@ -217,6 +238,11 @@ app.post('/clubs/:slug/bookings', async (c) => {
     description: `${court!.name} ${dateLabel(input.date)} ${minutesLabel(input.startMin)}`,
     returnTo: `/bookings/${bookingId}`,
     expiryMinutes: holdMin,
+  }).catch(async (err: unknown) => {
+    // No payment page means nobody can pay for the hold: free the court now
+    // instead of in fifteen minutes.
+    await dropHold(db, bookingId);
+    throw err;
   });
   const booking = bookingDto(await loadBooking(db, bookingId), user.id);
   return c.json({ booking, payment }, 201);
@@ -225,10 +251,12 @@ app.post('/clubs/:slug/bookings', async (c) => {
 app.post('/clubs/:slug/memberships', async (c) => {
   const user = requireUser(c);
   const db = c.var.db;
+  await limitAction(c.env, user.id);
   const { planId } = await body(c, z.object({ planId: z.string().min(1) }));
   const club = await clubBySlug(db, c.req.param('slug'));
   const plan = await db.query.membershipPlans.findFirst({ where: eq(schema.membershipPlans.id, planId) });
   if (!plan || plan.clubId !== club.id || !plan.active) fail(404, 'Membership not found.', 'not_found');
+  if (!planState(club).active) fail(403, 'This club is not taking online payments right now.', 'club_inactive');
   const account = await clubAccount(c.env, club);
   const id = newId();
   await db.insert(schema.memberships).values({
@@ -285,11 +313,14 @@ app.post('/bookings/:id/cancel', async (c) => {
 app.post('/shares/:id/pay', async (c) => {
   const user = requireUser(c);
   const db = c.var.db;
+  await limitAction(c.env, user.id);
   const share = await db.query.shares.findFirst({ where: eq(schema.shares.id, c.req.param('id')) });
   if (!share || share.userId !== user.id) fail(404, 'Seat not found.', 'not_found');
   if (share!.status !== 'pending') fail(409, 'This seat is already settled.', 'settled');
   const loaded = await loadBooking(db, share!.bookingId);
   if (loaded.booking.status === 'cancelled') fail(409, 'This game was cancelled.', 'cancelled');
+  if (loaded.booking.status === 'expired') fail(409, 'The hold on this booking ran out. Book the time again.', 'expired');
+  if (loaded.booking.endsAt < Date.now()) fail(409, 'This game is over. Settle up with the club.', 'past');
   const account = await clubAccount(c.env, loaded.club);
   if (share!.seat > 1) {
     // Paying restarts the seat's hold, so a slow payment page does not lose it.
@@ -317,6 +348,7 @@ async function joinBooking(
 ): Promise<{ booking: BookingDto; payment: Awaited<ReturnType<typeof startPayment>> }> {
   const user = requireUser(c);
   const db = c.var.db;
+  await limitAction(c.env, user.id);
   await releaseLapsed(db);
   const loaded = await loadBooking(db, bookingId);
   if (!['held', 'confirmed'].includes(loaded.booking.status) || loaded.booking.startsAt < Date.now()) {
@@ -342,6 +374,13 @@ async function joinBooking(
     description: `${loaded.court.name} seat ${seat.seat}`,
     returnTo: `/bookings/${bookingId}`,
     expiryMinutes: loaded.club.holdMinutes,
+  }).catch(async (err: unknown) => {
+    // Give the seat straight back when no payment page could open.
+    await db
+      .update(schema.shares)
+      .set({ userId: null, name: null, claimedAt: null })
+      .where(and(eq(schema.shares.id, seat.id), eq(schema.shares.userId, user.id), eq(schema.shares.status, 'pending')));
+    throw err;
   });
   return { booking: bookingDto(await loadBooking(db, bookingId), user.id), payment };
 }

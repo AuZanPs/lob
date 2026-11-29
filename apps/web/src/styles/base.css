@@ -74,6 +74,11 @@
     outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
+  /* A heading that takes focus after a route change shows no ring: it is
+     not a control, and the reader is only being placed on the page. */
+  [data-route-focus]:focus {
+    outline: none;
+  }
   ::selection {
     background: var(--fg);
     color: var(--bg);
@@ -117,10 +122,9 @@
     top: 8px;
   }
   .eyebrow {
-    font-size: 13px;
-    font-weight: 600;
+    font-size: 14px;
+    font-weight: 500;
     line-height: 1.3;
-    letter-spacing: 0.01em;
     color: var(--fg-muted);
   }
   .tabular {
@@ -130,5 +134,18 @@
     font-family: var(--font-quote);
     font-style: italic;
     font-weight: 400;
+  }
+}
+
+/* Reduced motion everywhere: nothing slides, fades or springs. The spinner
+   keeps turning, slowly, so a wait still reads as a wait. */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.lob-spin),
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

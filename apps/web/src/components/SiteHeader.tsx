@@ -52,8 +52,9 @@ export function SiteHeader({ variant = 'marketing' }: { variant?: 'marketing' | 
   const marketingLinks =
     variant === 'marketing'
       ? [
-          { to: '/#pricing', label: 'Pricing' },
+          { to: '/pricing', label: 'Pricing' },
           { to: '/#players', label: 'For players' },
+          { to: '/#faq', label: 'Questions' },
         ]
       : [];
 
@@ -66,9 +67,9 @@ export function SiteHeader({ variant = 'marketing' }: { variant?: 'marketing' | 
         <HomeLink size={23} />
         <nav className="site-header__links" aria-label="Main">
           {marketingLinks.map((l) => (
-            <Link key={l.to} to={l.to} className="site-header__link">
+            <NavLink key={l.to} to={l.to} end className="site-header__link">
               {l.label}
-            </Link>
+            </NavLink>
           ))}
           {user ? (
             <>
@@ -112,7 +113,10 @@ export function SiteHeader({ variant = 'marketing' }: { variant?: 'marketing' | 
               >
                 {(close) => (
                   <>
-                    <p className="menu__label">{user.name || user.email}</p>
+                    <p className="menu__label">
+                      {user.name || user.email}
+                      {user.name ? <small>{user.email}</small> : null}
+                    </p>
                     <Link to="/me" className="menu__item" onClick={close}>
                       <CalendarIcon />
                       My games
@@ -164,6 +168,9 @@ export function SiteHeader({ variant = 'marketing' }: { variant?: 'marketing' | 
 
       <Dialog open={drawer} onClose={() => setDrawer(false)} title="Menu" side="right">
         <nav className="drawer-nav" aria-label="Menu">
+          <Link to="/" className="drawer-nav__link" onClick={() => setDrawer(false)}>
+            Home
+          </Link>
           {marketingLinks.map((l) => (
             <Link key={l.to} to={l.to} className="drawer-nav__link" onClick={() => setDrawer(false)}>
               {l.label}

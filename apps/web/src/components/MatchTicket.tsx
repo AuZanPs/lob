@@ -39,11 +39,9 @@ const STAMP: Record<BookingDto['status'], string> = {
 export function MatchTicket({
   booking,
   print = false,
-  clubAddress,
 }: {
   booking: Omit<BookingDto, 'inviteCode'>;
   print?: boolean;
-  clubAddress?: string | null;
 }) {
   const shares = [...booking.shares].sort((a, b) => a.seat - b.seat);
   const lines: TicketLine[] = shares.map((s) => ({
@@ -55,7 +53,7 @@ export function MatchTicket({
   const owed = Math.max(0, booking.totalIdr - booking.paidIdr);
   const meta = [
     booking.clubName,
-    clubAddress ?? null,
+    booking.clubAddress,
     `${booking.courtName} · ${SPORT_LABEL[booking.sport]}`,
     `${dateLabel(booking.date)} · ${timeRange(booking.startMin, booking.durationMin)}`,
     booking.hostName ? `Host · ${booking.hostName}` : null,

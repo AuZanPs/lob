@@ -5,7 +5,6 @@ import {
   whatsappLink,
   type BookingDto,
   type PaymentStart,
-  type PublicClub,
 } from '@lob/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -14,7 +13,7 @@ import { Button, ButtonAnchor } from '../components/Button';
 import { ConfirmDialog } from '../components/Dialog';
 import { CalendarAddIcon, ChevronLeftIcon, ClockIcon, CopyIcon, WhatsappIcon } from '../components/icons';
 import { MatchTicket } from '../components/MatchTicket';
-import { ErrorState, PageSkeleton } from '../components/States';
+import { ErrorState, TicketPageSkeleton } from '../components/States';
 import { useToast } from '../components/Toast';
 import { api, errorMessage, isApiError } from '../lib/api';
 import { countdown, timeRange } from '../lib/format';
@@ -36,18 +35,13 @@ export function BookingDetail() {
     queryFn: () => api<BookingDto>(`/api/bookings/${encodeURIComponent(id)}`),
     refetchInterval: (q) => (q.state.data?.status === 'held' ? 10_000 : false),
   });
-  const slug = booking.data?.clubSlug;
-  const club = useQuery({
-    queryKey: qk.club(slug ?? ''),
-    queryFn: () => api<PublicClub>(`/api/clubs/${encodeURIComponent(slug ?? '')}`),
-    enabled: Boolean(slug),
-  });
 
   const pay = useMutation({
     mutationFn: (shareId: string) => api<PaymentStart>(`/api/shares/${shareId}/pay`, { method: 'POST' }),
     onSuccess: (p) => window.location.assign(p.redirectUrl),
     onError: (err) => toast.show(errorMessage(err), 'error'),
   });
+
 
   const cancel = useMutation({
     mutationFn: () => api<BookingDto>(`/api/bookings/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
@@ -59,23 +53,19 @@ export function BookingDetail() {
       toast.show('Booking cancelled.');
     },
     onError: (err) => {
-      if (isApiError(err, 'too_late')) {
-        const hours = club.data?.cancelHours;
-        setCancelError(
-          hours != null
-            ? `Bookings can be cancelled up to ${hours} hours before the game. Message the club if plans change.`
-            : 'It is too late to cancel this booking online. Message the club.',
-        );
-        return;
-      }
-      setCancelError(errorMessage(err));
+      const hours = booking.data?.cancelHours ?? 0;
+      setCancelError(
+        errorMessage(err, {
+          too_late: `Bookings can be cancelled online up to ${hours} ${hours === 1 ? 'hour' : 'hours'} before the game. Message the club if plans change.`,
+        }),
+      );
     },
   });
 
   if (booking.isPending) {
     return (
       <div className="page">
-        <PageSkeleton rows={4} />
+        <TicketPageSkeleton />
       </div>
     );
   }
@@ -86,6 +76,7 @@ export function BookingDetail() {
           title={isApiError(booking.error) && booking.error.status === 404 ? 'Booking not found' : undefined}
           error={booking.error}
           onRetry={() => void booking.refetch()}
+          retrying={booking.isFetching}
         />
       </div>
     );
@@ -117,15 +108,12 @@ export function BookingDetail() {
   return (
     <div className="page">
       <Title>{`${b.courtName}, ${dateLabel(b.date)} · Lob`}</Title>
-      <Link
-        to="/me"
-        className="mb-4 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-muted hover:text-ink"
-      >
+      <Link to="/me" className="back-link">
         <ChevronLeftIcon size={18} />
         My games
       </Link>
       <div className="ticket-page">
-        <MatchTicket booking={b} clubAddress={club.data?.address} />
+        <MatchTicket booking={b} />
 
         <div className="ticket-actions">
           <div className="grid gap-2">
@@ -138,14 +126,21 @@ export function BookingDetail() {
           </div>
 
           {holdLeft !== null ? (
-            <div className="hold" role="status">
+            <div className="hold">
               <ClockIcon />
               {holdLeft > 0 ? (
-                <span>
-                  Held for <strong>{countdown(holdLeft)}</strong>. Pay your share to confirm the court.
+                <span className="flex-1">
+                  Held for <strong aria-hidden="true">{countdown(holdLeft)}</strong>
+                  <span className="sr-only">{Math.ceil(holdLeft / 60_000)} more minutes</span>. Pay your share
+                  to confirm the court.
                 </span>
               ) : (
-                <span>The hold has run out. Refresh to see if the court is still yours.</span>
+                <>
+                  <span className="flex-1">The hold has run out. Check whether the court is still yours.</span>
+                  <Button size="sm" variant="ghost" pending={booking.isFetching} onClick={() => void booking.refetch()}>
+                    Check
+                  </Button>
+                </>
               )}
             </div>
           ) : null}
@@ -202,9 +197,7 @@ export function BookingDetail() {
                       title: `${SPORT_LABEL[b.sport]} at ${b.clubName}`,
                       startsAt: b.startsAt,
                       endsAt: b.endsAt,
-                      location: [b.courtName, b.clubName, club.data?.address, club.data?.city]
-                        .filter(Boolean)
-                        .join(', '),
+                      location: [b.courtName, b.clubName, b.clubAddress].filter(Boolean).join(', '),
                       description: `Booked on Lob. ${window.location.origin}/bookings/${b.id}`,
                       url: `${window.location.origin}/bookings/${b.id}`,
                     })
@@ -227,9 +220,7 @@ export function BookingDetail() {
             <div className="ticket-actions__group">
               <h2 className="section-title">Cancel</h2>
               <p className="muted text-sm">
-                {club.data
-                  ? `You can cancel up to ${club.data.cancelHours} hours before the game. Paid shares are refunded by the club.`
-                  : 'Paid shares are refunded by the club.'}
+                {`You can cancel up to ${b.cancelHours} ${b.cancelHours === 1 ? 'hour' : 'hours'} before the game. The club refunds paid seats.`}
               </p>
               <div>
                 <Button

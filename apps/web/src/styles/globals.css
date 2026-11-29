@@ -38,10 +38,11 @@
   --color-error: var(--error);
   --color-success: var(--success);
   --color-rating: var(--highlight);
-  --color-cobalt: var(--cobalt);
-  --color-cobalt-strong: var(--cobalt-strong);
-  --color-cobalt-pressed: var(--cobalt-pressed);
-  --color-on-cobalt: var(--on-cobalt);
+  --color-lob: var(--accent-lob);
+  --color-lob-strong: var(--accent-lob-strong);
+  --color-lob-pressed: var(--accent-lob-pressed);
+  --color-on-lob: var(--on-accent-lob);
+  --color-lob-ink: var(--accent-lob-ink);
   --font-sans: var(--font-body);
   --font-mono: var(--font-print);
 }

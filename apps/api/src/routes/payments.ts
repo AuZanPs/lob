@@ -1,17 +1,21 @@
 /**
  * Payment callbacks and the status the return page polls.
  * Midtrans notifications are trusted only when their signature matches the
- * server key of the account the order was created on, and the amount matches.
+ * server key of the account the order was created on and the amount matches,
+ * and a payment is confirmed only after Midtrans' status API agrees.
  */
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { MockPayment } from '@lob/shared';
+import type { MockPayment, PaymentStatusDto } from '@lob/shared';
 import { schema } from '../db';
 import { body, fail } from '../lib/http';
 import {
+  accountForOrder,
+  amountMatches,
+  fetchStatus,
+  liveMode,
   outcomeOf,
-  serverKeyForOrder,
   settleOrder,
   verifySignature,
   type MidtransNotification,
@@ -24,13 +28,27 @@ const app = new Hono<AppContext>();
 app.post('/payments/midtrans/notify', async (c) => {
   const db = c.var.db;
   const n = (await c.req.json().catch(() => ({}))) as MidtransNotification;
-  if (!n.order_id) return c.json({ ok: false }, 400);
-  const key = await serverKeyForOrder(db, c.env, n.order_id);
-  if (!key || !(await verifySignature(n, key))) return c.json({ ok: false }, 401);
+  if (typeof n.order_id !== 'string' || !n.order_id) return c.json({ ok: false }, 400);
+  const account = await accountForOrder(db, c.env, n.order_id);
+  if (!account || !(await verifySignature(n, account.serverKey))) return c.json({ ok: false }, 401);
   const order = await db.query.paymentOrders.findFirst({ where: eq(schema.paymentOrders.id, n.order_id) });
   if (!order) return c.json({ ok: false }, 404);
-  if (Math.round(Number(n.gross_amount)) !== order.amountIdr) return c.json({ ok: false }, 422);
-  const outcome = outcomeOf(n);
+  if (!amountMatches(n.gross_amount, order.amountIdr)) return c.json({ ok: false }, 422);
+  // Already settled: answer 200 so Midtrans stops retrying.
+  if (order.status !== 'pending') return c.json({ ok: true });
+
+  let outcome = outcomeOf(n);
+  if (outcome === 'paid') {
+    const current = await fetchStatus(account, order.id);
+    // Midtrans retries a notification that does not get a 2xx, so an outage
+    // on their status API only delays the seat.
+    if (!current) return c.json({ ok: false, retry: true }, 503);
+    if (current.order_id !== order.id || !amountMatches(current.gross_amount, order.amountIdr)) {
+      console.error('midtrans status disagrees with notification', order.id);
+      return c.json({ ok: false }, 422);
+    }
+    outcome = outcomeOf(current);
+  }
   if (outcome) await settleOrder(db, order.id, outcome, n.payment_type ?? 'midtrans');
   return c.json({ ok: true });
 });
@@ -39,12 +57,15 @@ app.get('/payments/status/:orderId', async (c) => {
   const order = await c.var.db.query.paymentOrders.findFirst({
     where: eq(schema.paymentOrders.id, c.req.param('orderId')),
   });
-  if (!order) fail(404, 'Payment not found.', 'not_found');
-  return c.json({ orderId: order!.id, status: order!.status, returnTo: order!.returnTo });
+  if (!order) return fail(404, 'Payment not found.', 'not_found');
+  const status: PaymentStatusDto = { orderId: order.id, status: order.status, returnTo: order.returnTo };
+  return c.json(status);
 });
 
 // ─── Test mode ─────────────────────────────────────────────────────────────
+// Live mode has no test page: the routes do not exist there.
 async function testOrder(c: Parameters<typeof requireUser>[0]) {
+  if (liveMode(c.env)) fail(404, 'Not found', 'not_found');
   const user = requireUser(c);
   const order = await c.var.db.query.paymentOrders.findFirst({
     where: eq(schema.paymentOrders.id, c.req.param('orderId')!),

@@ -112,7 +112,8 @@ export type ProfileInput = z.infer<typeof profileSchema>;
 export const membershipPlanSchema = z.object({
   name: z.string().trim().min(2).max(40),
   priceIdr: idr.min(10_000),
-  discountPct: z.number().int().min(0).max(100),
+  /** Capped below 100: a booking always has something to pay, which is what starts its hold. */
+  discountPct: z.number().int().min(0).max(90),
   bookingWindowDays: z.number().int().min(1).max(60),
   active: z.boolean().optional(),
 });

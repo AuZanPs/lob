@@ -45,10 +45,13 @@ export function PlanCards({
   months,
   action,
   current,
+  featured,
 }: {
   months: Months;
   action: (id: PlanId) => ReactNode;
   current?: PlanId | null;
+  /** Drawn with a stronger edge: the plan most clubs should look at first. */
+  featured?: PlanId;
 }) {
   return (
     <div className="plans">
@@ -56,7 +59,13 @@ export function PlanCards({
         const plan = PLANS[id];
         const price = planPriceLines(id, months);
         return (
-          <article key={id} className="plan" aria-labelledby={`plan-${id}`}>
+          <article
+            key={id}
+            className="plan"
+            data-featured={featured === id ? 'true' : undefined}
+            data-current={current === id ? 'true' : undefined}
+            aria-labelledby={`plan-${id}`}
+          >
             <div className="plan__head">
               <h3 id={`plan-${id}`} className="plan__name">
                 {plan.name}

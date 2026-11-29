@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { Button } from '../../components/Button';
 import { CheckIcon } from '../../components/icons';
+import { FormError } from '../../components/Field';
 import { EmptyState } from '../../components/States';
 import { api, errorMessage } from '../../lib/api';
 import { signInHref, useSession } from '../../lib/auth';
@@ -36,21 +37,17 @@ export function MembershipsTab({ club }: { club: PublicClub }) {
   return (
     <div className="grid gap-6">
       {mine ? (
-        <div className="banner">
+        <div className="banner banner--success">
           <CheckIcon />
-          <span>
+          <span className="banner__body">
             You are a <strong>{mine.name}</strong> member until {stampDate(mine.endsAt, club.utcOffsetMin)}.
             Your bookings here are {mine.discountPct}% off.
           </span>
         </div>
       ) : null}
-      {error ? (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error ? <FormError>{error}</FormError> : null}
       {plans.length === 0 ? (
-        <EmptyState>This club has no memberships yet. Message the club if you play here often.</EmptyState>
+        <EmptyState boxed>This club has no memberships yet. Message the club if you play here often.</EmptyState>
       ) : (
         <div className="member-plans">
           {plans.map((p) => {

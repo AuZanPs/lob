@@ -71,7 +71,8 @@ notification runs, so bookings confirm, memberships start and plans renew.
 
 ```bash
 pnpm typecheck      # every package
-pnpm test           # pricing, splitting and time-zone tests
+pnpm test           # shared pricing and time tests, API unit tests, and API
+                    # route tests in the Workers runtime against a local D1
 pnpm build          # web build and a Worker dry-run bundle
 pnpm -F @lob/api smoke   # end-to-end run against `pnpm dev:api` with the seed loaded
 ```
@@ -94,12 +95,23 @@ pnpm -F @lob/api smoke   # end-to-end run against `pnpm dev:api` with the seed l
    ```
    `PAYMENT_KEY_SECRET` seals each club's Midtrans server key in D1. Losing or
    changing it means every club has to enter its key again.
-4. Apply migrations and deploy:
+4. Set up account mail (verification and password reset) with Cloudflare
+   Email Service: onboard a sending domain in the dashboard under Email >
+   Email Sending, uncomment the `[[env.production.send_email]]` binding in
+   `apps/api/wrangler.toml` and set `EMAIL_FROM` under
+   `[env.production.vars]`, for example `"Lob <hello@mail.lob.example>"`.
+   With both in place, new players confirm their address before they can
+   sign in. Without them, sign-up does not wait and no mail is sent, so do
+   this before you open sign-ups.
+5. The rate limits (`AUTH_LIMIT` per IP, `ACTION_LIMIT` per account) are
+   already in `wrangler.toml`. Their `namespace_id` values are account-wide:
+   change them if another Worker on the account uses the same numbers.
+6. Apply migrations and deploy:
    ```bash
    pnpm -F @lob/api db:migrate:remote
    pnpm -F @lob/api deploy
    ```
-5. In each Midtrans dashboard (Lob's and every club's), set the **Payment
+7. In each Midtrans dashboard (Lob's and every club's), set the **Payment
    Notification URL** to `https://<your domain>/api/payments/midtrans/notify`.
 
 Production runs with `PAYMENTS_MODE = "live"`: a club takes online payments
@@ -111,14 +123,22 @@ once it saves its Midtrans keys in Settings, and the test payment page is off.
 - Lob's subscription goes to Lob's Midtrans account.
 - Order ids start with `s_` (a seat), `m_` (a membership) or `b_` (a plan), so
   a notification is checked against the right server key. A notification is
-  applied only if its SHA-512 signature and amount match.
+  applied only if its SHA-512 signature and amount match, and a payment counts
+  as paid only once Midtrans' status API agrees. Settling is idempotent: a
+  repeated or concurrent notification changes nothing.
+- A paid seat on a cancelled game, a payment that lands after its seat went to
+  someone else, and a second payment for the same seat are listed under
+  Refunds for the club, which refunds from its Midtrans dashboard (or at the
+  desk for cash) and marks each one refunded.
+- With `PAYMENTS_MODE = "live"` there is no test payment page, and a club
+  without Midtrans keys cannot take online payments.
 
 ## Not done yet
 
-- Refunds are flagged, not sent: a paid seat on a cancelled game shows as
-  refund due, and the club refunds from its Midtrans dashboard.
-- No email: sign-up has no verification and there is no password reset mail.
-  Add an email binding before going to production.
+- Refunds are tracked, not sent: the club refunds from its Midtrans dashboard
+  and marks it done in Lob. Midtrans' refund API is not wired in.
+- Account mail covers verification and password reset only; there are no
+  booking confirmations or reminders by email yet.
 - No WhatsApp Business API: share links open WhatsApp with the message filled
   in, and nothing is sent automatically.
 - Interface copy is English only; a Bahasa Indonesia translation is the next

@@ -32,6 +32,11 @@ import {
   Link01Icon,
   Location01Icon,
   Logout01Icon,
+  Mail01Icon,
+  MoneyReceive01Icon,
+  Refresh01Icon,
+  ViewIcon,
+  ViewOffIcon,
   Menu01Icon,
   Moon02Icon,
   PencilEdit01Icon,
@@ -99,7 +104,12 @@ export const InvoiceIcon = wrap(Invoice01Icon);
 export const LinkIcon = wrap(Link01Icon);
 export const LocationIcon = wrap(Location01Icon);
 export const LogoutIcon = wrap(Logout01Icon);
+export const MailIcon = wrap(Mail01Icon);
 export const MenuIcon = wrap(Menu01Icon);
+export const RefundIcon = wrap(MoneyReceive01Icon);
+export const RefreshIcon = wrap(Refresh01Icon);
+export const EyeIcon = wrap(ViewIcon);
+export const EyeOffIcon = wrap(ViewOffIcon);
 export const MoonIcon = wrap(Moon02Icon);
 export const QrIcon = wrap(QrCodeIcon);
 export const SettingsIcon = wrap(Settings01Icon);

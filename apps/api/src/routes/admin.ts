@@ -3,7 +3,7 @@
  * settings and Lob's own subscription. Every route checks the caller runs
  * the club.
  */
-import { asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import {
   PLANS,
@@ -33,6 +33,7 @@ import {
   type MyClub,
   type PlanId,
   type PriceRuleDto,
+  type RefundRow,
 } from '@lob/shared';
 import type { Db, Write } from '../db';
 import { schema } from '../db';
@@ -51,6 +52,7 @@ import { seal } from '../lib/crypto';
 import { body, fail } from '../lib/http';
 import { newId } from '../lib/ids';
 import { clubPaymentsMode, platformAccount, startPayment } from '../lib/payments';
+import { limitAction } from '../lib/limits';
 import { requireUser } from '../lib/session';
 import type { AppContext, Bindings } from '../types';
 
@@ -209,8 +211,23 @@ admin.get('/overview', async (c) => {
       };
     });
 
+  const [refunds] = await db
+    .select({ n: sql<number>`count(*)`, idr: sql<number>`coalesce(sum(${schema.paymentOrders.amountIdr}), 0)` })
+    .from(schema.paymentOrders)
+    .where(and(eq(schema.paymentOrders.clubId, club.id), eq(schema.paymentOrders.refundStatus, 'due')));
+
+  // A court switched off keeps its bookings. If any fall on this date, the
+  // sheet still needs the court to draw them under.
+  const clubDto = await adminClub(db, c.env, club);
+  const shown = new Set(clubDto.courts.map((x) => x.id));
+  const missing = [...new Set(dayRows.map((r) => r.courtId))].filter((id) => !shown.has(id));
+  if (missing.length) {
+    const off = await db.select().from(schema.courts).where(inArray(schema.courts.id, missing));
+    clubDto.courts.push(...off.map(courtDto));
+  }
+
   const overview: ClubOverview = {
-    club: await adminClub(db, c.env, club),
+    club: clubDto,
     date,
     bookings: dayRows,
     stats: {
@@ -219,6 +236,8 @@ admin.get('/overview', async (c) => {
       occupancy: today.occupancy,
       bookings: today.played.length,
       openMatches: dayRows.filter((r) => r.match?.status === 'open' && r.status !== 'cancelled').length,
+      refundsDue: Number(refunds?.n ?? 0),
+      refundsDueIdr: Number(refunds?.idr ?? 0),
     },
     week: Array.from({ length: 7 }, (_, i) => {
       const key = addDays(weekStart, i);
@@ -233,6 +252,15 @@ admin.patch('/settings', async (c) => {
   const db = c.var.db;
   const club = await clubById(db, c.req.param('clubId')!);
   const input = await body(c, updateClubSchema);
+  const touchesPayments =
+    input.midtransServerKey !== undefined ||
+    input.midtransClientKey !== undefined ||
+    input.midtransProduction !== undefined;
+  if (touchesPayments) {
+    // Whoever holds the server key decides where players' money goes.
+    const staff = await requireStaff(db, club.id, c.var.user!.id);
+    if (staff.role !== 'owner') fail(403, 'Only the club owner can change payment keys.', 'owner_only');
+  }
   const openMin = input.openMin ?? club.openMin;
   const closeMin = input.closeMin ?? club.closeMin;
   if (closeMin <= openMin) fail(422, 'Closing time must be after opening time.', 'invalid');
@@ -444,11 +472,16 @@ admin.post('/shares/:id/mark-paid', async (c) => {
   if (!share) fail(404, 'Seat not found.', 'not_found');
   const loaded = await clubBooking(c, c.req.param('clubId')!, share!.bookingId);
   if (share!.status !== 'pending') fail(409, 'This seat is already settled.', 'settled');
-  await db
+  if (['cancelled', 'expired'].includes(loaded.booking.status)) fail(409, 'This game is no longer on.', 'closed');
+  const marked = await db
     .update(schema.shares)
     .set({ status: 'paid', paidAt: Date.now(), method: 'cash', claimedAt: null, name: share!.name ?? `Seat ${share!.seat}` })
-    .where(eq(schema.shares.id, share!.id));
-  if (loaded.booking.status === 'held' && share!.seat === 1) {
+    .where(and(eq(schema.shares.id, share!.id), eq(schema.shares.status, 'pending')))
+    .returning();
+  if (!marked.length) fail(409, 'This seat is already settled.', 'settled');
+  // Money taken at the desk means the game is on: confirm a held booking so
+  // its hold cannot lapse with a paid seat inside it.
+  if (loaded.booking.status === 'held') {
     await db
       .update(schema.bookings)
       .set({ status: 'confirmed', holdExpiresAt: null })
@@ -531,6 +564,7 @@ admin.get('/billing', async (c) => {
 admin.post('/billing/checkout', async (c) => {
   const db = c.var.db;
   const user = requireUser(c);
+  await limitAction(c.env, user.id);
   const club = await clubById(db, c.req.param('clubId')!);
   const input = await body(c, billingCheckoutSchema);
   const plan = input.plan as PlanId;
@@ -562,6 +596,89 @@ admin.post('/billing/checkout', async (c) => {
     expiryMinutes: 60 * 24,
   });
   return c.json(payment, 201);
+});
+
+// ─── Refunds ───────────────────────────────────────────────────────────────
+const refundColumns = {
+  order: schema.paymentOrders,
+  userName: schema.users.name,
+  userEmail: schema.users.email,
+  shareName: schema.shares.name,
+  bookingId: schema.shares.bookingId,
+};
+
+type RefundSource = {
+  order: typeof schema.paymentOrders.$inferSelect;
+  userName: string | null;
+  userEmail: string | null;
+  shareName: string | null;
+  bookingId: string | null;
+};
+
+const refundRow = ({ order, userName, userEmail, shareName, bookingId }: RefundSource): RefundRow => ({
+  orderId: order.id,
+  kind: order.kind === 'membership' ? 'membership' : 'share',
+  amountIdr: order.amountIdr,
+  description: order.description,
+  reason: order.refundReason ?? 'seat_lost',
+  playerName: userName ?? shareName,
+  playerEmail: userEmail,
+  bookingId,
+  paidAt: order.paidAt,
+  status: order.refundStatus === 'refunded' ? 'refunded' : 'due',
+  refundedAt: order.refundedAt,
+});
+
+function refundQuery(db: Db) {
+  return db
+    .select(refundColumns)
+    .from(schema.paymentOrders)
+    .leftJoin(schema.users, eq(schema.users.id, schema.paymentOrders.userId))
+    .leftJoin(
+      schema.shares,
+      and(eq(schema.paymentOrders.kind, 'share'), eq(schema.shares.id, schema.paymentOrders.refId)),
+    );
+}
+
+admin.get('/refunds', async (c) => {
+  const rows = await refundQuery(c.var.db)
+    .where(and(eq(schema.paymentOrders.clubId, c.req.param('clubId')!), isNotNull(schema.paymentOrders.refundStatus)))
+    .orderBy(
+      sql`case when ${schema.paymentOrders.refundStatus} = 'due' then 0 else 1 end`,
+      desc(schema.paymentOrders.paidAt),
+    )
+    .limit(200);
+  return c.json(rows.map(refundRow));
+});
+
+admin.post('/refunds/:orderId/mark-refunded', async (c) => {
+  const db = c.var.db;
+  const clubId = c.req.param('clubId')!;
+  const orderId = c.req.param('orderId');
+  const order = await db.query.paymentOrders.findFirst({ where: eq(schema.paymentOrders.id, orderId) });
+  if (!order || order.clubId !== clubId || order.kind === 'billing') fail(404, 'Refund not found.', 'not_found');
+  if (!order!.refundStatus) fail(409, 'This payment is not owed back.', 'not_due');
+  if (order!.refundStatus === 'due') {
+    const writes: Write[] = [
+      db
+        .update(schema.paymentOrders)
+        .set({ refundStatus: 'refunded', refundedAt: Date.now() })
+        .where(and(eq(schema.paymentOrders.id, order!.id), eq(schema.paymentOrders.refundStatus, 'due'))),
+    ];
+    // Only a refund for a cancelled game was the seat's own payment. A late
+    // or duplicate payment leaves the seat as it is (it may be someone else's).
+    if (order!.kind === 'share' && order!.refundReason === 'cancelled') {
+      writes.push(
+        db
+          .update(schema.shares)
+          .set({ status: 'refunded' })
+          .where(and(eq(schema.shares.id, order!.refId), eq(schema.shares.status, 'refund_due'))),
+      );
+    }
+    await db.batch(writes as [Write, ...Write[]]);
+  }
+  const [row] = await refundQuery(db).where(eq(schema.paymentOrders.id, order!.id)).limit(1);
+  return c.json(refundRow(row!));
 });
 
 export { admin };

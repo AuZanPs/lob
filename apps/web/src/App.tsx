@@ -12,7 +12,10 @@ import { ClubPage } from './screens/club/ClubPage';
 import { Invite } from './screens/Invite';
 import { Landing } from './screens/Landing';
 import { MyGames } from './screens/MyGames';
+import { PrivacyPage, RefundsPage, TermsPage } from './screens/Legal';
 import { NotFound } from './screens/NotFound';
+import { ForgotPassword, ResetPassword } from './screens/PasswordReset';
+import { PricingPage } from './screens/Pricing';
 import { PayReturn, PayTest } from './screens/Pay';
 import { Profile } from './screens/Profile';
 import { Start } from './screens/Start';
@@ -26,11 +29,12 @@ const Pricing = lazy(() => import('./screens/admin/Pricing').then((m) => ({ defa
 const Members = lazy(() => import('./screens/admin/Members').then((m) => ({ default: m.Members })));
 const Settings = lazy(() => import('./screens/admin/Settings').then((m) => ({ default: m.Settings })));
 const Billing = lazy(() => import('./screens/admin/Billing').then((m) => ({ default: m.Billing })));
+const Refunds = lazy(() => import('./screens/admin/Refunds').then((m) => ({ default: m.Refunds })));
 
 function AdminFallback() {
   return (
     <div className="page">
-      <PageSkeleton rows={4} />
+      <PageSkeleton rows={4} label="Loading the club admin" />
     </div>
   );
 }
@@ -46,6 +50,12 @@ const router = createBrowserRouter([
           { index: true, element: <Landing /> },
           { path: 'sign-in', element: <AuthScreen mode="sign-in" /> },
           { path: 'sign-up', element: <AuthScreen mode="sign-up" /> },
+          { path: 'forgot-password', element: <ForgotPassword /> },
+          { path: 'reset-password', element: <ResetPassword /> },
+          { path: 'pricing', element: <PricingPage /> },
+          { path: 'terms', element: <TermsPage /> },
+          { path: 'privacy', element: <PrivacyPage /> },
+          { path: 'refunds', element: <RefundsPage /> },
           {
             path: 'start',
             element: (
@@ -105,6 +115,7 @@ const router = createBrowserRouter([
           { path: 'pricing', element: <Pricing /> },
           { path: 'members', element: <Members /> },
           { path: 'settings', element: <Settings /> },
+          { path: 'refunds', element: <Refunds /> },
           { path: 'billing', element: <Billing /> },
         ],
       },

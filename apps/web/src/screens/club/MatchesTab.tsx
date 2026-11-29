@@ -16,7 +16,8 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
-import { Badge, Button, ButtonAnchor, ButtonLink, chip } from '../../components/Button';
+import { Button, ButtonAnchor, ButtonLink, chip } from '../../components/Button';
+import { FormError } from '../../components/Field';
 import { WhatsappIcon } from '../../components/icons';
 import { EmptyState, ErrorState, Skeleton } from '../../components/States';
 import { useToast } from '../../components/Toast';
@@ -48,13 +49,15 @@ export function MatchesTab({ club, onBook }: { club: PublicClub; onBook: () => v
     return (
       <div className="match-list" role="status" aria-label="Loading open matches">
         {Array.from({ length: 3 }, (_, i) => (
-          <Skeleton key={i} className="h-48 w-full" />
+          <Skeleton key={i} className="h-[288px] w-full" />
         ))}
       </div>
     );
   }
   if (matches.isError) {
-    return <ErrorState error={matches.error} onRetry={() => void matches.refetch()} />;
+    return (
+      <ErrorState error={matches.error} onRetry={() => void matches.refetch()} retrying={matches.isFetching} />
+    );
   }
 
   const list = matches.data.filter(
@@ -89,23 +92,44 @@ export function MatchesTab({ club, onBook }: { club: PublicClub; onBook: () => v
             At my level ({levelLabel(myLevel)})
           </button>
         ) : signedIn ? (
-          <Link to="/me/profile" className="text-sm font-semibold underline underline-offset-4">
+          <Link to="/me/profile" className="text-link inline-flex min-h-11 items-center text-sm">
             Set your level to filter matches
           </Link>
         ) : null}
       </div>
 
       {list.length === 0 ? (
-        <EmptyState
-          title={matches.data.length ? 'No matches fit these filters' : 'No open matches right now'}
-          action={
-            <Button variant="primary" shape="pill" onClick={onBook}>
-              Book a court
-            </Button>
-          }
-        >
-          Book a court and open your empty seats, and players at your level can join you.
-        </EmptyState>
+        matches.data.length ? (
+          <EmptyState
+            boxed
+            title="No matches fit these filters"
+            action={
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setSport('all');
+                  setAtMyLevel(false);
+                }}
+              >
+                Show all matches
+              </Button>
+            }
+          >
+            Clear the filters to see every open match at the club.
+          </EmptyState>
+        ) : (
+          <EmptyState
+            boxed
+            title="No open matches right now"
+            action={
+              <Button variant="primary" onClick={onBook}>
+                Book a court
+              </Button>
+            }
+          >
+            Book a court and open your empty seats, and players at your level can join you.
+          </EmptyState>
+        )
       ) : (
         <div className="match-list">
           {list.map((m) => (
@@ -147,11 +171,14 @@ function MatchCard({
         void qc.invalidateQueries({ queryKey: qk.matches(club.slug) });
         return;
       }
-      if (isApiError(err, 'level')) {
-        setError(`This match is for level ${levelRangeLabel(match.levelMin, match.levelMax)}.`);
-        return;
+      if (isApiError(err, 'already_joined')) {
+        void qc.invalidateQueries({ queryKey: qk.matches(club.slug) });
       }
-      setError(errorMessage(err));
+      setError(
+        errorMessage(err, {
+          level: `This match is for level ${levelRangeLabel(match.levelMin, match.levelMax)}. Set your level in your profile if it has changed.`,
+        }),
+      );
     },
   });
 
@@ -171,7 +198,7 @@ function MatchCard({
             {match.courtName} · {SPORT_LABEL[match.sport]}
           </p>
         </div>
-        <Badge tone="outline">Level {levelRangeLabel(match.levelMin, match.levelMax)}</Badge>
+        <span className="match-mark">Level {levelRangeLabel(match.levelMin, match.levelMax)}</span>
       </div>
 
       <ul className="match__players" aria-label="Players">
@@ -179,8 +206,8 @@ function MatchCard({
           <li key={`${p.name}-${i}`}>
             <span className="avatar">{initials(p.name)}</span>
             <span className="match__player">
-              {p.name}
-              <small>{p.level != null ? levelLabel(p.level) : 'No level'}</small>
+              <span>{p.name}</span>
+              <small>{p.level != null ? `Level ${levelLabel(p.level)}` : 'No level set'}</small>
             </span>
           </li>
         ))}
@@ -189,7 +216,10 @@ function MatchCard({
             <span className="avatar avatar--open" aria-hidden="true">
               +
             </span>
-            <span className="match__player muted">Open seat</span>
+            <span className="match__player text-muted">
+              <span>Open seat</span>
+              <small>{formatIdr(match.sharePriceIdr)}</small>
+            </span>
           </li>
         ))}
       </ul>
@@ -199,7 +229,9 @@ function MatchCard({
       <div className="match__foot">
         <p className="match__price">
           <strong>{formatIdr(match.sharePriceIdr)}</strong>
-          <span className="muted"> per seat · {plural(match.seatsOpen, 'seat')} left</span>
+          <span className="muted">
+            per seat · {match.seatsOpen === 0 ? 'full' : `${plural(match.seatsOpen, 'seat')} left`}
+          </span>
         </p>
         <div className="match__actions">
           <ButtonAnchor
@@ -215,7 +247,7 @@ function MatchCard({
           </ButtonAnchor>
           {match.joined ? (
             <ButtonLink to={`/bookings/${match.bookingId}`} variant="outline">
-              You are in · View
+              You are in
             </ButtonLink>
           ) : (
             <Button
@@ -239,11 +271,7 @@ function MatchCard({
       {outside && !match.joined ? (
         <p className="field__hint">Your level is {levelLabel(myLevel ?? 0)}, outside this match’s range.</p>
       ) : null}
-      {error ? (
-        <p className="field__error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error ? <FormError>{error}</FormError> : null}
     </article>
   );
 }

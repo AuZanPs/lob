@@ -18,11 +18,12 @@ import {
   DashboardIcon,
   InfoIcon,
   MenuIcon,
+  RefundIcon,
   SettingsIcon,
   TagIcon,
   UsersIcon,
 } from '../../components/icons';
-import { ErrorState, PageSkeleton } from '../../components/States';
+import { ErrorState, PageSkeleton, Skeleton } from '../../components/States';
 import { api, isApiError } from '../../lib/api';
 import { qk } from '../../lib/query';
 
@@ -46,11 +47,22 @@ const NAV = [
   { to: 'courts', label: 'Courts', Icon: CalendarIcon },
   { to: 'pricing', label: 'Pricing', Icon: TagIcon },
   { to: 'members', label: 'Members', Icon: UsersIcon },
+  { to: 'refunds', label: 'Refunds', Icon: RefundIcon },
   { to: 'settings', label: 'Settings', Icon: SettingsIcon },
   { to: 'billing', label: 'Billing', Icon: CardIcon },
 ] as const;
 
-function AdminNav({ clubId, slug, onNavigate }: { clubId: string; slug: string; onNavigate?: () => void }) {
+function AdminNav({
+  clubId,
+  slug,
+  refundsDue,
+  onNavigate,
+}: {
+  clubId: string;
+  slug: string;
+  refundsDue: number;
+  onNavigate?: () => void;
+}) {
   return (
     <nav className="admin-nav" aria-label="Club admin">
       {NAV.map(({ to, label, Icon, ...rest }) => (
@@ -62,7 +74,12 @@ function AdminNav({ clubId, slug, onNavigate }: { clubId: string; slug: string; 
           onClick={onNavigate}
         >
           <Icon />
-          {label}
+          <span className="flex-1">{label}</span>
+          {to === 'refunds' && refundsDue > 0 ? (
+            <span className="count" aria-label={`${refundsDue} due`}>
+              {refundsDue}
+            </span>
+          ) : null}
         </NavLink>
       ))}
       <div className="admin-nav__sep" />
@@ -91,7 +108,7 @@ function PlanBanner({ club, clubId }: { club: AdminClub; clubId: string }) {
     return (
       <div className="banner banner--warn" role="status">
         <AlertIcon />
-        <span>
+        <span className="banner__body">
           {plan.plan === 'trial' ? 'Your trial has ended' : 'Your plan has ended'}, so your booking page is
           not taking bookings. <Link to={billing}>Choose a plan</Link> to open it again.
         </span>
@@ -102,7 +119,7 @@ function PlanBanner({ club, clubId }: { club: AdminClub; clubId: string }) {
     return (
       <div className="banner" role="status">
         <InfoIcon />
-        <span>
+        <span className="banner__body">
           Trial: {daysLeft} {daysLeft === 1 ? 'day' : 'days'} left. <Link to={billing}>Pick a plan</Link> to
           keep bookings open after it ends.
         </span>
@@ -113,7 +130,7 @@ function PlanBanner({ club, clubId }: { club: AdminClub; clubId: string }) {
     return (
       <div className="banner" role="status">
         <InfoIcon />
-        <span>
+        <span className="banner__body">
           Your {PLANS[plan.plan].name} plan ends in {daysLeft} {daysLeft === 1 ? 'day' : 'days'}.{' '}
           <Link to={billing}>Renew in Billing</Link>.
         </span>
@@ -121,6 +138,34 @@ function PlanBanner({ club, clubId }: { club: AdminClub; clubId: string }) {
     );
   }
   return null;
+}
+
+function AdminSkeleton() {
+  return (
+    <div className="admin" role="status" aria-label="Loading the club admin">
+      <aside className="admin-side">
+        <Skeleton className="h-8 w-24" />
+        <Skeleton className="h-16 w-full" />
+        <div className="grid gap-1">
+          {Array.from({ length: 7 }, (_, i) => (
+            <Skeleton key={i} className="h-11 w-full" />
+          ))}
+        </div>
+      </aside>
+      <div className="admin-main">
+        <div className="admin-top" />
+        <div className="admin-content">
+          <div className="grid gap-2">
+            <Skeleton className="h-8 w-48" />
+            <Skeleton className="h-4 w-64" />
+          </div>
+          <Skeleton className="h-[76px] w-full" />
+          <Skeleton className="h-[184px] w-full" />
+          <Skeleton className="h-[420px] w-full" />
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function AdminLayout() {
@@ -133,13 +178,7 @@ export function AdminLayout() {
     queryFn: () => fetchOverview(clubId, initialDate),
   });
 
-  if (overview.isPending) {
-    return (
-      <div className="page">
-        <PageSkeleton rows={5} />
-      </div>
-    );
-  }
+  if (overview.isPending) return <AdminSkeleton />;
   if (overview.isError) {
     const forbidden = isApiError(overview.error) && (overview.error.status === 403 || overview.error.status === 404);
     return (
@@ -149,12 +188,16 @@ export function AdminLayout() {
           <div className="state">
             <h1 className="page-title">You do not run this club</h1>
             <p className="state__text">Only the club’s owner and staff can open its admin. Check the link, or set up your own club.</p>
-            <ButtonLink to="/start" variant="primary" shape="pill">
+            <ButtonLink to="/start" variant="primary">
               Set up a club
             </ButtonLink>
           </div>
         ) : (
-          <ErrorState error={overview.error} onRetry={() => void overview.refetch()} />
+          <ErrorState
+            error={overview.error}
+            onRetry={() => void overview.refetch()}
+            retrying={overview.isFetching}
+          />
         )}
       </div>
     );
@@ -177,7 +220,7 @@ export function AdminLayout() {
           <p className="admin-side__name">{club.name}</p>
           <p className="admin-side__city">{club.city}</p>
         </div>
-        <AdminNav clubId={clubId} slug={club.slug} />
+        <AdminNav clubId={clubId} slug={club.slug} refundsDue={base.stats.refundsDue} />
         <div className="admin-side__foot">
           <Link to="/me" className="admin-nav__link">
             My games
@@ -193,18 +236,28 @@ export function AdminLayout() {
           </div>
           <p className="admin-top__club">{club.name}</p>
           <ThemeToggle />
-          <Button variant="ghost" size="icon" shape="pill" aria-label="Open club menu" onClick={() => setMenu(true)}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={
+              base.stats.refundsDue > 0
+                ? `Open club menu, ${base.stats.refundsDue} ${base.stats.refundsDue === 1 ? 'refund' : 'refunds'} due`
+                : 'Open club menu'
+            }
+            onClick={() => setMenu(true)}
+          >
             <MenuIcon />
+            {base.stats.refundsDue > 0 ? <span className="admin-top__dot" aria-hidden="true" /> : null}
           </Button>
         </header>
 
-        <main id="main" className="admin-content" key={location.pathname}>
-          <div className="grid gap-3 empty:hidden">
+        <main id="main" className="admin-content" key={location.pathname} tabIndex={-1} data-route-focus="">
+          <div className="grid gap-2 empty:hidden">
             <PlanBanner club={club} clubId={clubId} />
             {club.paymentsMode === 'test' ? (
               <div className="banner" role="status">
                 <InfoIcon />
-                <span>
+                <span className="banner__body">
                   Payments are in test mode. Add your Midtrans keys in{' '}
                   <Link to={`/admin/${clubId}/settings`}>Settings</Link> to take real payments.
                 </span>
@@ -218,7 +271,12 @@ export function AdminLayout() {
       </div>
 
       <Dialog open={menu} onClose={() => setMenu(false)} title={club.name} side="left">
-        <AdminNav clubId={clubId} slug={club.slug} onNavigate={() => setMenu(false)} />
+        <AdminNav
+          clubId={clubId}
+          slug={club.slug}
+          refundsDue={base.stats.refundsDue}
+          onNavigate={() => setMenu(false)}
+        />
         <div className="admin-nav mt-2">
           <Link to="/me" className="admin-nav__link" onClick={() => setMenu(false)}>
             My games

@@ -10,8 +10,10 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { Button, ButtonLink } from '../components/Button';
+import { CheckCircleIcon, InfoIcon } from '../components/icons';
+import { FormError } from '../components/Field';
 import { MatchTicket } from '../components/MatchTicket';
-import { ErrorState, PageSkeleton } from '../components/States';
+import { ErrorState, TicketPageSkeleton } from '../components/States';
 import { api, errorMessage, isApiError } from '../lib/api';
 import { signInHref, useSession } from '../lib/auth';
 import { plural, timeRange } from '../lib/format';
@@ -40,15 +42,19 @@ export function Invite() {
       ),
     onSuccess: (r) => window.location.assign(r.payment.redirectUrl),
     onError: (err) => {
-      if (isApiError(err, 'full')) setError('Every seat in this game has been taken.');
-      else setError(errorMessage(err));
+      if (isApiError(err, 'already_joined')) {
+        void invite.refetch();
+        return;
+      }
+      if (isApiError(err, 'full')) void invite.refetch();
+      setError(errorMessage(err));
     },
   });
 
   if (invite.isPending) {
     return (
       <div className="page">
-        <PageSkeleton rows={3} />
+        <TicketPageSkeleton />
       </div>
     );
   }
@@ -58,6 +64,7 @@ export function Invite() {
         <ErrorState
           title={isApiError(invite.error) && invite.error.status === 404 ? 'This invite link does not work' : undefined}
           error={invite.error}
+          onRetry={isApiError(invite.error) && invite.error.status === 404 ? undefined : () => void invite.refetch()}
         />
       </div>
     );
@@ -83,15 +90,24 @@ export function Invite() {
           </div>
           {joined ? (
             <div className="grid gap-3">
-              <p className="banner">You have a seat in this game.</p>
+              <p className="banner banner--success">
+                <CheckCircleIcon />
+                <span className="banner__body">You have a seat in this game.</span>
+              </p>
               <ButtonLink to={`/bookings/${b.id}`} variant="primary" size="lg">
                 See your ticket
               </ButtonLink>
             </div>
           ) : off ? (
-            <p className="banner">This game is no longer on.</p>
+            <p className="banner">
+              <InfoIcon />
+              <span className="banner__body">This game is no longer on. Ask the host for a new link.</span>
+            </p>
           ) : seatsOpen === 0 ? (
-            <p className="banner">Every seat in this game has been taken.</p>
+            <p className="banner">
+              <InfoIcon />
+              <span className="banner__body">Every seat in this game has been taken.</span>
+            </p>
           ) : (
             <div className="grid gap-3">
               <p className="muted">
@@ -113,11 +129,7 @@ export function Invite() {
               >
                 {signedIn ? `Take a seat for ${formatIdr(sharePriceIdr)}` : 'Sign in to take a seat'}
               </Button>
-              {error ? (
-                <p className="field__error" role="alert">
-                  {error}
-                </p>
-              ) : null}
+              {error ? <FormError>{error}</FormError> : null}
             </div>
           )}
         </div>

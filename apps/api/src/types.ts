@@ -14,6 +14,14 @@ export type Bindings = {
   /** Lob's own Midtrans account, for club subscriptions. */
   MIDTRANS_SERVER_KEY?: string;
   MIDTRANS_PRODUCTION?: string;
+  /** Cloudflare Email Service. Mail is sent only when both are set. */
+  EMAIL?: SendEmail;
+  /** Sender, e.g. `Lob <hello@mail.lob.example>`, on a domain onboarded to Email Sending. */
+  EMAIL_FROM?: string;
+  /** Per-IP limit for sign-in, sign-up and account mail. Optional. */
+  AUTH_LIMIT?: RateLimit;
+  /** Per-account limit for bookings, joins and payment starts. Optional. */
+  ACTION_LIMIT?: RateLimit;
 };
 
 export type SessionUser = { id: string; name: string; email: string };

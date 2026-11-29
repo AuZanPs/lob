@@ -7,16 +7,19 @@
  *
  * It signs up two players and an owner, books a split game with an open
  * match, pays the host's share, fills a seat, checks double booking is
- * refused, creates a club, adds a walk-in and pays for a plan.
+ * refused, creates a club, adds a walk-in, cancels a paid game and marks its
+ * refund, pays for a plan, and checks sign-in is rate limited.
  */
 const BASE = process.argv[2] ?? 'http://localhost:8787';
 const ORIGIN = 'http://localhost:5173';
 const run = Date.now().toString(36);
 
-function client() {
+function client(ip) {
   const jar = new Map();
   return async function call(method, path, body) {
     const headers = { Origin: ORIGIN };
+    // Local `wrangler dev` passes this through; Cloudflare's edge sets it.
+    if (ip) headers['CF-Connecting-IP'] = ip;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (jar.size) headers.Cookie = [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
     const res = await fetch(`${BASE}${path}`, {
@@ -120,10 +123,52 @@ const overview = await owner('GET', `/api/admin/clubs/${clubId}/overview?date=${
 check('overview counts the walk-in', overview.data.stats.paidIdr === 200000, overview.data.stats);
 check('other players cannot open admin', (await guest('GET', `/api/admin/clubs/${clubId}/overview`)).status === 403);
 
+const clubSlug = created.data.slug;
+const refundGame = await host('POST', `/api/clubs/${clubSlug}/bookings`, {
+  courtId: courts.data[1].id,
+  date,
+  startMin: 720,
+  durationMin: 60,
+  split: 2,
+});
+check('second booking held', refundGame.status === 201, refundGame.data);
+const sameAgain = await host('POST', `/api/clubs/${clubSlug}/bookings`, {
+  courtId: courts.data[1].id,
+  date,
+  startMin: 750,
+  durationMin: 60,
+  split: 1,
+});
+check('own overlapping hold refused', sameAgain.status === 409 && sameAgain.data.code === 'already_held', sameAgain.data);
+await host('POST', `/api/payments/test/${refundGame.data.payment.orderId}`, { result: 'paid' });
+const cancelled = await host('POST', `/api/bookings/${refundGame.data.booking.id}/cancel`);
+check('paid seat on a cancelled game is refund due', cancelled.data?.shares?.[0]?.status === 'refund_due', cancelled.data);
+const refunds = await owner('GET', `/api/admin/clubs/${clubId}/refunds`);
+check(
+  'club sees the refund',
+  refunds.status === 200 && refunds.data[0]?.orderId === refundGame.data.payment.orderId && refunds.data[0].status === 'due',
+  refunds.data,
+);
+const due = await owner('GET', `/api/admin/clubs/${clubId}/overview?date=${date}`);
+check('overview counts the refund', due.data.stats.refundsDue === 1 && due.data.stats.refundsDueIdr === refundGame.data.payment.amountIdr, due.data.stats);
+const marked = await owner('POST', `/api/admin/clubs/${clubId}/refunds/${refundGame.data.payment.orderId}/mark-refunded`);
+check('refund marked', marked.data?.status === 'refunded', marked.data);
+const refundedSeat = await host('GET', `/api/bookings/${refundGame.data.booking.id}`);
+check('player sees it refunded', refundedSeat.data.shares[0].status === 'refunded', refundedSeat.data.shares);
+
 const checkout = await owner('POST', `/api/admin/clubs/${clubId}/billing/checkout`, { plan: 'starter', months: 1 });
 await owner('POST', `/api/payments/test/${checkout.data.orderId}`, { result: 'paid' });
 const billing = await owner('GET', `/api/admin/clubs/${clubId}/billing`);
 check('plan paid', billing.data.plan.plan === 'starter' && billing.data.orders[0].status === 'paid', billing.data);
+
+// Last, because it spends this address's sign-in budget for a minute.
+const guesser = client(`203.0.113.${Math.floor(Math.random() * 250) + 1}`);
+let limited = null;
+for (let i = 0; i < 30 && !limited; i += 1) {
+  const res = await guesser('POST', '/api/auth/sign-in/email', { email: `nobody-${run}@example.com`, password: 'wrong-password' });
+  if (res.status === 429) limited = res;
+}
+check('sign-in is rate limited', limited?.data?.code === 'rate_limited', limited?.data);
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
 process.exit(failures ? 1 : 0);

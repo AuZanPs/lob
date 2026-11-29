@@ -1,7 +1,7 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Link } from 'react-router';
-import { applyMode, readMode, type Mode } from '../lib/theme';
+import { applyMode, readMode, watchSystemMode, type Mode } from '../lib/theme';
 import { Button } from './Button';
 import { LobMark, MoonIcon, SunIcon } from './icons';
 
@@ -28,6 +28,15 @@ const ModeContext = createContext<ModeApi>({ mode: 'light', toggle: () => {} });
 
 export function ModeProvider({ children }: { children: ReactNode }) {
   const [mode, setMode] = useState<Mode>(() => readMode());
+  // Until the visitor picks a mode, follow the system as it changes.
+  useEffect(
+    () =>
+      watchSystemMode((next) => {
+        applyMode(next);
+        setMode(next);
+      }),
+    [],
+  );
   const toggle = useCallback(() => {
     setMode((m) => {
       const next = m === 'dark' ? 'light' : 'dark';

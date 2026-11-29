@@ -2,11 +2,12 @@ import { SPORT_LABEL, WEEKDAY_SHORT, formatIdr, weekdayOf, type BookingDto } fro
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { Badge, ButtonLink } from '../components/Button';
-import { EmptyState, ErrorState, PageSkeleton } from '../components/States';
+import { EmptyState, ErrorState, RowsSkeleton } from '../components/States';
 import { api } from '../lib/api';
 import { timeRange } from '../lib/format';
 import { qk } from '../lib/query';
 import { Title } from '../components/Title';
+import { CalendarIcon } from '../components/icons';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -33,7 +34,7 @@ function GameRow({ b }: { b: BookingDto }) {
           <strong>{Number(b.date.slice(8, 10))}</strong>
           <small>{MONTHS[Number(b.date.slice(5, 7)) - 1]}</small>
         </span>
-        <span className="grid min-w-0 gap-0.5">
+        <span className="grid min-w-0 gap-1">
           <span className="game-row__title">
             {SPORT_LABEL[b.sport]} at {b.clubName}
           </span>
@@ -47,7 +48,7 @@ function GameRow({ b }: { b: BookingDto }) {
         <span className="game-row__right">
           {bookingStatusBadge(b)}
           {mine ? (
-            <span className="text-xs text-muted tabular">
+            <span className="text-sm text-muted tabular">
               {formatIdr(mine.amountIdr)} {mine.status === 'paid' ? 'paid' : 'to pay'}
             </span>
           ) : null}
@@ -66,19 +67,26 @@ export function MyGames() {
   return (
     <div className="page page--narrow">
       <Title>My games · Lob</Title>
-      <div className="page-head flex flex-wrap items-end justify-between gap-4">
-        <div className="grid gap-1">
+      <div className="page-head page-head--row">
+        <div>
           <h1 className="page-title">My games</h1>
           <p className="page-sub">Courts you booked and seats you took.</p>
         </div>
-        <ButtonLink to="/me/profile" variant="outline" shape="pill" size="sm">
+        <ButtonLink to="/me/profile" variant="outline" size="sm">
           Profile and level
         </ButtonLink>
       </div>
       {bookings.isPending ? (
-        <PageSkeleton rows={3} />
+        <div className="grid gap-4">
+          <span className="skeleton h-6 w-28" aria-hidden="true" />
+          <RowsSkeleton rows={3} label="Loading your games" />
+        </div>
       ) : bookings.isError ? (
-        <ErrorState error={bookings.error} onRetry={() => void bookings.refetch()} />
+        <ErrorState
+          error={bookings.error}
+          onRetry={() => void bookings.refetch()}
+          retrying={bookings.isFetching}
+        />
       ) : (
         <div className="grid gap-10">
           <section aria-labelledby="upcoming-title" className="grid gap-3">
@@ -93,13 +101,15 @@ export function MyGames() {
               </ul>
             ) : (
               <EmptyState
+                boxed
+                icon={<CalendarIcon />}
                 action={
-                  <ButtonLink to="/me/profile" variant="primary" shape="pill">
+                  <ButtonLink to="/me/profile" variant="outline">
                     Set your level
                   </ButtonLink>
                 }
               >
-                No games coming up. Book from your club’s Lob page; set your level so open matches fit you.
+                No games coming up. Book on your club’s Lob page and your ticket lands here; set your level so open matches fit you.
               </EmptyState>
             )}
           </section>

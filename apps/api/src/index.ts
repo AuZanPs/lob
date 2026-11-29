@@ -1,7 +1,7 @@
 /**
  * Lob API: Hono on Cloudflare Workers.
  *
- *   /api/auth/*                    Better Auth (email and password)
+ *   /api/auth/*                    Better Auth (email and password, verification and reset mail)
  *   /api/me, /api/clubs/:slug/*    players: profile, club pages, booking, matches
  *   /api/bookings, shares, matches, invites
  *   /api/clubs                     create a club (starts a trial)
@@ -15,6 +15,7 @@ import { createDb } from './db';
 import { createAuth } from './lib/auth';
 import { ApiFailure } from './lib/http';
 import { releaseLapsed } from './lib/bookings';
+import { LIMITED_AUTH_PATHS, limitAuth } from './lib/limits';
 import player from './routes/player';
 import { admin, createClub } from './routes/admin';
 import payments from './routes/payments';
@@ -44,7 +45,10 @@ app.use('/api/*', async (c, next) => {
   await next();
 });
 
-app.on(['GET', 'POST'], '/api/auth/*', (c) => createAuth(c.var.db, c.env).handler(c.req.raw));
+app.on(['GET', 'POST'], '/api/auth/*', async (c) => {
+  if (c.req.method === 'POST' && LIMITED_AUTH_PATHS.includes(c.req.path)) await limitAuth(c.env, c.req.raw);
+  return createAuth(c.var.db, c.env).handler(c.req.raw);
+});
 
 app.get('/api/health', (c) => c.json({ ok: true }));
 app.route('/api', player);

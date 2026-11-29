@@ -2,6 +2,7 @@
 -- courts, a price sheet, a membership and two open matches tomorrow evening.
 -- Re-runnable: it clears the demo rows first.
 
+DELETE FROM payment_orders WHERE club_id = 'demo_club';
 DELETE FROM clubs WHERE id = 'demo_club';
 DELETE FROM users WHERE id IN ('demo_rina', 'demo_bayu', 'demo_sari');
 
